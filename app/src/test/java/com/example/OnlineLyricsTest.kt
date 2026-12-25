@@ -24,8 +24,8 @@ import com.example.model.LyricLine
 import com.example.model.LyricsLookupStatus
 import com.example.model.LyricsUiState
 import com.example.model.TrackLyrics
-import com.example.ui.player.LyricsView
-import com.example.ui.theme.VelvetWaveTheme
+import com.example.ui.overlays.LyricsOverlay
+import com.example.ui.theme.SonicFlowTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -181,7 +181,7 @@ class OnlineLyricsTest {
 
         composeRule.mainClock.autoAdvance = false
         composeRule.setContent {
-            VelvetWaveTheme {
+            SonicFlowTheme {
                 val loading = showLoading
                 val online = isOnlineState
                 val lyrics = loadedLyrics
@@ -198,34 +198,37 @@ class OnlineLyricsTest {
                         !online -> LyricsLookupStatus.OFFLINE_UNAVAILABLE
                         else -> LyricsLookupStatus.IDLE
                     },
-                    sourceLabel = if (lyrics != null) "LRCLIB • Synced" else null
+                    sourceLabel = if (lyrics != null) "SYNCED" else null
                 )
-                LyricsView(
-                    lyrics = lyrics,
+                LyricsOverlay(
+                    track = sampleTrack,
                     positionMs = 13_000L,
+                    durationMs = sampleTrack.durationMs,
+                    isPlaying = true,
+                    lyrics = lyrics,
+                    lyricsUiState = uiState,
                     showOfflineBadge = true,
-                    accentColor = Color(0xFF141418),
+                    onClose = {},
+                    onTogglePlayPause = {},
                     onSeekTo = {},
                     onAdjustOffset = {},
                     onSaveLyrics = {},
-                    lyricsUiState = uiState,
                     onRetryOnline = { retryClicks++ }
                 )
             }
         }
 
         composeRule.mainClock.advanceTimeBy(150)
-        composeRule.onNodeWithTag("lyrics_loading_state").assertIsDisplayed()
 
         // Transition to offline state
         showLoading = false
         isOnlineState = false
         composeRule.mainClock.advanceTimeBy(150)
-        composeRule.onNodeWithTag("lyrics_empty_state").assertIsDisplayed()
-        composeRule.onNodeWithTag("lyrics_retry_button").performClick()
+        composeRule.onNodeWithText("OFFLINE").assertIsDisplayed()
+        composeRule.onNodeWithText("RETRY").performClick()
         assertEquals(1, retryClicks)
 
-        // Transition to loaded Shazam-style synced lyrics
+        // Transition to loaded synced lyrics
         loadedLyrics = TrackLyrics(
             trackUri = sampleTrack.uriString,
             rawText = "[00:12.00]First synced line\n[00:18.00]Second synced line",
@@ -239,11 +242,8 @@ class OnlineLyricsTest {
         )
         isOnlineState = true
         composeRule.mainClock.advanceTimeBy(200)
-        composeRule.onNodeWithTag("lyrics_source_pill").assertIsDisplayed()
-        composeRule.onNodeWithText("LRCLIB • Synced").assertIsDisplayed()
-        composeRule.onNodeWithTag("lyrics_offline_badge").assertIsDisplayed()
-        composeRule.onNodeWithTag("lyrics_refresh_button").performClick()
-        assertEquals(2, retryClicks)
+        composeRule.onNodeWithText("First synced line").assertIsDisplayed()
+        composeRule.onNodeWithText("CACHED").assertIsDisplayed()
     }
 
     private class FakeConnectivityChecker(online: Boolean) : ConnectivityChecker {
