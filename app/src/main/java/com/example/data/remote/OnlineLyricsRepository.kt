@@ -3,8 +3,15 @@ package com.example.data.remote
 import com.example.data.local.MusicRepository
 import com.example.model.AudioTrack
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 
 sealed interface OnlineLyricsResult {
@@ -24,15 +31,94 @@ class OnlineLyricsRepository(
     private val musicRepository: MusicRepository,
     private val connectivity: ConnectivityChecker
 ) {
+    private class InFlightRequest(val deferred: Deferred<OnlineLyricsResult>) {
+        val waiters = AtomicInteger(0)
+    }
+
+    private val requestScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val inFlightRequests = ConcurrentHashMap<String, InFlightRequest>()
+    private val notFoundCache = ConcurrentHashMap<String, Long>()
 
     suspend fun fetchAndCacheLyrics(
         track: AudioTrack,
-        defaultOffsetMs: Long = 0L
+        defaultOffsetMs: Long = 0L,
+        lowBandwidth: Boolean = connectivity.isLowBandwidth(),
+        forceRefresh: Boolean = false,
+        onRetrying: (() -> Unit)? = null
     ): OnlineLyricsResult = withContext(Dispatchers.IO) {
         if (!connectivity.isCurrentlyOnline()) {
             return@withContext OnlineLyricsResult.Offline
         }
 
+        val key = track.uriString
+        if (forceRefresh) {
+            notFoundCache.remove(key)
+        } else {
+            val cachedNotFoundAt = notFoundCache[key]
+            if (cachedNotFoundAt != null) {
+                val ttlMs = if (lowBandwidth) NOT_FOUND_TTL_LOW_BW_MS else NOT_FOUND_TTL_FAST_MS
+                if (System.currentTimeMillis() - cachedNotFoundAt < ttlMs) {
+                    return@withContext OnlineLyricsResult.NotFound
+                } else {
+                    notFoundCache.remove(key, cachedNotFoundAt)
+                }
+            }
+        }
+
+        val entry = synchronized(inFlightRequests) {
+            val existing = inFlightRequests[key]
+            if (existing != null && existing.deferred.isActive) {
+                existing.waiters.incrementAndGet()
+                existing
+            } else {
+                val deferred = requestScope.async(start = CoroutineStart.LAZY) {
+                    executeFetch(
+                        track = track,
+                        defaultOffsetMs = defaultOffsetMs,
+                        lowBandwidth = lowBandwidth,
+                        forceRefresh = forceRefresh
+                    )
+                }
+                val created = InFlightRequest(deferred)
+                created.waiters.incrementAndGet()
+                inFlightRequests[key] = created
+                deferred.invokeOnCompletion {
+                    inFlightRequests.remove(key, created)
+                }
+                created
+            }
+        }
+
+        val retryListener = onRetrying?.let { callback ->
+            val listener: () -> Unit = { callback() }
+            LrclibApi.addRetryListener(listener)
+            listener
+        }
+
+        try {
+            entry.deferred.start()
+            entry.deferred.await()
+        } catch (ce: CancellationException) {
+            throw ce
+        } finally {
+            if (retryListener != null) {
+                LrclibApi.removeRetryListener(retryListener)
+            }
+            if (entry.waiters.decrementAndGet() <= 0) {
+                inFlightRequests.remove(key, entry)
+                if (entry.deferred.isActive) {
+                    entry.deferred.cancel()
+                }
+            }
+        }
+    }
+
+    private suspend fun executeFetch(
+        track: AudioTrack,
+        defaultOffsetMs: Long,
+        lowBandwidth: Boolean,
+        forceRefresh: Boolean
+    ): OnlineLyricsResult {
         val query = LyricsQueryNormalizer.normalize(
             rawTitle = track.title,
             rawArtist = track.artist,
@@ -40,11 +126,12 @@ class OnlineLyricsRepository(
             durationMs = track.durationMs
         )
         if (query.title.isBlank()) {
-            return@withContext OnlineLyricsResult.NotFound
+            notFoundCache[track.uriString] = System.currentTimeMillis()
+            return OnlineLyricsResult.NotFound
         }
 
-        try {
-            // 1. Exact metadata match via /api/get when artist is known
+        return try {
+            // 1. Always try exact /api/get first (smallest single payload)
             if (query.artist.isNotBlank()) {
                 val exactResp = api.getTrack(
                     trackName = query.title,
@@ -58,17 +145,18 @@ class OnlineLyricsRepository(
                         ?: body?.plainLyrics?.takeIf { it.isNotBlank() }
                     if (bestText != null) {
                         val isSynced = !body?.syncedLyrics.isNullOrBlank()
+                        notFoundCache.remove(track.uriString)
                         musicRepository.saveTrackLyrics(track.uriString, bestText, defaultOffsetMs)
-                        return@withContext OnlineLyricsResult.Found(
+                        return OnlineLyricsResult.Found(
                             rawLyrics = bestText,
                             isSynced = isSynced,
-                            sourceLabel = if (isSynced) "LRCLIB • Synced" else "LRCLIB"
+                            sourceLabel = buildSourceLabel(isSynced = isSynced, lowBandwidth = lowBandwidth)
                         )
                     }
                 }
             }
 
-            // 2. Structured search fallback via /api/search
+            // 2. Structured /api/search fallback only when /api/get returned empty or 404
             val cleanTitleNoFeat = LyricsQueryNormalizer.stripFeaturing(query.title)
             val cleanArtistNoFeat = LyricsQueryNormalizer.stripFeaturing(query.artist)
 
@@ -81,8 +169,8 @@ class OnlineLyricsRepository(
                 structuredResp.body()?.let { candidates.addAll(it) }
             }
 
-            // 3. Free-text query fallback if structured search returned nothing
-            if (candidates.isEmpty()) {
+            // 3. Skip redundant free-text /api/search?q= on low-bandwidth/data-saver unless explicitly forced
+            if (candidates.isEmpty() && (!lowBandwidth || forceRefresh)) {
                 val combinedQ = listOf(cleanTitleNoFeat.ifBlank { query.title }, cleanArtistNoFeat)
                     .filter { it.isNotBlank() }
                     .joinToString(" ")
@@ -98,13 +186,15 @@ class OnlineLyricsRepository(
 
             if (chosenRaw != null) {
                 val isSynced = !best?.syncedLyrics.isNullOrBlank()
+                notFoundCache.remove(track.uriString)
                 musicRepository.saveTrackLyrics(track.uriString, chosenRaw, defaultOffsetMs)
                 OnlineLyricsResult.Found(
                     rawLyrics = chosenRaw,
                     isSynced = isSynced,
-                    sourceLabel = if (isSynced) "LRCLIB • Synced" else "LRCLIB"
+                    sourceLabel = buildSourceLabel(isSynced = isSynced, lowBandwidth = lowBandwidth)
                 )
             } else {
+                notFoundCache[track.uriString] = System.currentTimeMillis()
                 OnlineLyricsResult.NotFound
             }
         } catch (ce: CancellationException) {
@@ -116,6 +206,12 @@ class OnlineLyricsRepository(
                 OnlineLyricsResult.Error(t.message)
             }
         }
+    }
+
+    private fun buildSourceLabel(isSynced: Boolean, lowBandwidth: Boolean): String = when {
+        lowBandwidth -> "LRCLIB • Low Data"
+        isSynced -> "LRCLIB • Synced"
+        else -> "LRCLIB"
     }
 
     internal fun selectBestMatch(
@@ -157,5 +253,10 @@ class OnlineLyricsRepository(
                 }
                 score
             }
+    }
+
+    companion object {
+        private const val NOT_FOUND_TTL_FAST_MS = 30L * 60L * 1000L
+        private const val NOT_FOUND_TTL_LOW_BW_MS = 2L * 60L * 60L * 1000L
     }
 }

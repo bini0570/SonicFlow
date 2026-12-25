@@ -25,6 +25,7 @@ class LocalMusicScanner(private val context: Context) {
             MediaStore.Audio.Media.DATE_ADDED,
             MediaStore.Audio.Media.TRACK,
             MediaStore.Audio.Media.SIZE,
+            MediaStore.Audio.Media.MIME_TYPE,
             MediaStore.Audio.Media.IS_MUSIC,
             MediaStore.Audio.Media.DATA
         )
@@ -33,6 +34,7 @@ class LocalMusicScanner(private val context: Context) {
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             projectionList.add(MediaStore.Audio.Media.GENRE)
+            projectionList.add(MediaStore.Audio.Media.BITRATE)
         }
         return projectionList.toTypedArray()
     }
@@ -100,6 +102,7 @@ class LocalMusicScanner(private val context: Context) {
         val dateAddedCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATE_ADDED)
         val trackCol = cursor.getColumnIndex(MediaStore.Audio.Media.TRACK)
         val sizeCol = cursor.getColumnIndex(MediaStore.Audio.Media.SIZE)
+        val mimeTypeCol = cursor.getColumnIndex(MediaStore.Audio.Media.MIME_TYPE)
         val isMusicCol = cursor.getColumnIndex(MediaStore.Audio.Media.IS_MUSIC)
         val dataCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATA)
         val relPathCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -108,12 +111,24 @@ class LocalMusicScanner(private val context: Context) {
         val genreCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             cursor.getColumnIndex(MediaStore.Audio.Media.GENRE)
         } else -1
+        val bitrateCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            cursor.getColumnIndex(MediaStore.Audio.Media.BITRATE)
+        } else -1
 
         if (idCol < 0) return
 
         while (cursor.moveToNext()) {
             val durationMs = if (durationCol >= 0) cursor.getLong(durationCol) else 0L
-            val sizeBytes = if (sizeCol >= 0) cursor.getLong(sizeCol) else 0L
+            val sizeBytes = if (sizeCol >= 0 && !cursor.isNull(sizeCol)) {
+                cursor.getLong(sizeCol).coerceAtLeast(0L)
+            } else 0L
+            val mimeType = if (mimeTypeCol >= 0 && !cursor.isNull(mimeTypeCol)) {
+                cursor.getString(mimeTypeCol).orEmpty().trim()
+            } else ""
+            val rawBitrateBps = if (bitrateCol >= 0 && !cursor.isNull(bitrateCol)) {
+                cursor.getLong(bitrateCol)
+            } else 0L
+            val bitrateKbps = if (rawBitrateBps > 0L) (rawBitrateBps / 1000L).toInt() else 0
             val isMusic = if (isMusicCol >= 0) cursor.getInt(isMusicCol) != 0 else true
 
             if (!isMusic && durationMs in 1L..3999L && sizeBytes < 48_000L) continue
@@ -169,7 +184,10 @@ class LocalMusicScanner(private val context: Context) {
                     trackNumber = trackNum,
                     folderPath = folderPath,
                     folderName = folderName,
-                    genre = genre
+                    genre = genre,
+                    sizeBytes = sizeBytes,
+                    mimeType = mimeType,
+                    bitrateKbps = bitrateKbps
                 )
             )
         }
@@ -225,7 +243,8 @@ class LocalMusicScanner(private val context: Context) {
         val retriever = MediaMetadataRetriever()
         try {
             retriever.setDataSource(context, uri)
-            val displayName = queryDisplayName(uri)?.substringBeforeLast('.') ?: "Local Audio"
+            val (rawDisplayName, sizeBytes) = queryDisplayNameAndSize(uri)
+            val displayName = rawDisplayName?.substringBeforeLast('.') ?: "Local Audio"
             val title = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
                 ?.takeIf { it.isNotBlank() } ?: displayName
             val artist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
@@ -236,6 +255,11 @@ class LocalMusicScanner(private val context: Context) {
                 ?.takeIf { it.isNotBlank() } ?: "Unknown"
             val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                 ?.toLongOrNull() ?: 0L
+            val mimeType = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_MIMETYPE)
+                ?.trim().orEmpty()
+            val bitrateBps = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)
+                ?.toLongOrNull() ?: 0L
+            val bitrateKbps = if (bitrateBps > 0L) (bitrateBps / 1000L).toInt() else 0
 
             AudioTrack(
                 id = uri.toString().hashCode().toLong(),
@@ -249,7 +273,10 @@ class LocalMusicScanner(private val context: Context) {
                 dateAddedSec = System.currentTimeMillis() / 1000L,
                 folderPath = "Imported",
                 folderName = "Imported",
-                genre = genre
+                genre = genre,
+                sizeBytes = sizeBytes,
+                mimeType = mimeType,
+                bitrateKbps = bitrateKbps
             )
         } catch (_: Throwable) {
             null
@@ -258,15 +285,25 @@ class LocalMusicScanner(private val context: Context) {
         }
     }
 
-    private fun queryDisplayName(uri: Uri): String? {
+    private fun queryDisplayNameAndSize(uri: Uri): Pair<String?, Long> {
         return runCatching {
-            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-                ?.use { cursor ->
-                    if (cursor.moveToFirst()) {
-                        val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                        if (idx >= 0) cursor.getString(idx) else null
-                    } else null
+            context.contentResolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    val name = if (nameIdx >= 0 && !cursor.isNull(nameIdx)) cursor.getString(nameIdx) else null
+                    val size = if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) cursor.getLong(sizeIdx).coerceAtLeast(0L) else 0L
+                    name to size
+                } else {
+                    null to 0L
                 }
-        }.getOrNull()
+            } ?: (null to 0L)
+        }.getOrDefault(null to 0L)
     }
 }

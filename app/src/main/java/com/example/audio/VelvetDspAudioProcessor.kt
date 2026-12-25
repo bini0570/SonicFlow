@@ -10,15 +10,22 @@ import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.audio.SonicAudioProcessor
 import androidx.media3.common.util.UnstableApi
 import com.example.model.AudioEffectsState
+import com.example.model.DspTelemetry
+import com.example.model.EQ_BAND_COUNT
+import com.example.model.EQ_BAND_FREQS_HZ
 import com.example.model.ReverbMode
+import com.example.model.normalizeEqBands
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.floor
+import kotlin.math.log10
 import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -32,20 +39,15 @@ import kotlin.math.tanh
  *   4-point Catmull-Rom varispeed resampling directly in real time while [SonicAudioProcessor]
  *   stays bypassed (avoiding time-stretch artifacts and double speed scaling).
  * - When speed and pitch are unlinked (unequal), [SonicAudioProcessor] performs independent
- *   time/pitch scaling upstream of [VelvetDspAudioProcessor]'s EQ, bass boost, reverb, and limiter.
+ *   time/pitch scaling upstream of [VelvetDspAudioProcessor]'s audiophile DSP chain.
  */
 @OptIn(UnstableApi::class)
 class VelvetAudioProcessorChain(
-    private val dspProcessor: VelvetDspAudioProcessor,
-    private val liveAudioFxProcessor: LiveAudioFxProcessor? = null
+    private val dspProcessor: VelvetDspAudioProcessor
 ) : AudioProcessorChain {
 
     private val sonicAudioProcessor = SonicAudioProcessor()
-    private val processors: Array<AudioProcessor> = if (liveAudioFxProcessor != null) {
-        arrayOf(sonicAudioProcessor, liveAudioFxProcessor, dspProcessor)
-    } else {
-        arrayOf(sonicAudioProcessor, dspProcessor)
-    }
+    private val processors: Array<AudioProcessor> = arrayOf(sonicAudioProcessor, dspProcessor)
 
     @Volatile
     private var useSonicTimeStretch = false
@@ -85,16 +87,18 @@ class VelvetAudioProcessorChain(
 }
 
 /**
- * Real-time stereo PCM DSP processor for SonicFlow.
+ * Studio-grade real-time stereo PCM DSP processor for SonicFlow.
  * Implements:
  * 1. Pitch-Linked Varispeed Resampling (4-point Catmull-Rom cubic interpolation with smooth rate slewing)
- * 2. 5-Band Stereo Equalizer (60Hz Low-Shelf, 230Hz, 910Hz, 3.6kHz Peaking, 14kHz High-Shelf) + Preamp
- * 3. Bass Boost (2nd-order Biquad Low-Shelf @ 85Hz + Sub warmth @ 165Hz)
- * 4. Hardcore (Aggressive Low-Shelf + Resonant Sub Punch @ 62Hz + Mid Scoop @ 460Hz + High Attack Shelf @ 5.2kHz + Soft Saturation)
- * 5. Lo-Fi (Vintage Low-Pass + Warmth High-Pass + Cozy Mid Bump + Tape Saturation + Subtle Wow/Flutter)
- * 6. Stereo Freeverb-style Algorithmic Reverb with Room / Studio / Hall / Ambient modes
- * 7. Master Safety Limiter / Soft-Clipper
- * 8. Lock-free Post-DSP PCM ring-buffer tap for the real-time FFT visualizer
+ * 2. 10-Band Stereo RBJ Biquad Equalizer (31Hz Low-Shelf, 63Hz..8kHz Peaking Q=1.41, 16kHz High-Shelf) + Preamp
+ * 3. Bass Boost (Low-Shelf @ 82Hz + Punch Warmth Peaking @ 150Hz)
+ * 4. Vocal Clarity / Exciter (Presence Peaking @ 3.2kHz + Airy High-Shelf @ 9.5kHz + subtle harmonic sheen)
+ * 5. Hardcore (Sub-Shelf + Punch + Mid Scoop + Attack High-Shelf + musical soft saturation)
+ * 6. Lo-Fi (Vintage HP/LP + Cozy Mid + Tape Saturation + Subtle Wow/Flutter)
+ * 7. Mid/Side Stereo Widener (0x..2x) with phase-safe 120Hz 1st-order HPF on the Side channel
+ * 8. Stereo Freeverb-style Algorithmic Reverb with stereo pre-delay ring buffer ([ReverbMode.preDelayMs])
+ * 9. Smooth Soft-Knee Stereo-Linked Master Limiter with attack/release envelope follower
+ * 10. Lock-free real-time [DspTelemetry] and post-DSP PCM ring-buffer tap for the FFT visualizer
  */
 @OptIn(UnstableApi::class)
 class VelvetDspAudioProcessor : BaseAudioProcessor() {
@@ -109,17 +113,38 @@ class VelvetDspAudioProcessor : BaseAudioProcessor() {
     var activeVarispeed: Float = 1.0f
         private set
 
-    // Smoothed parameter values (prevent clicks/zipper noise during live slider drags)
+    // Smoothed parameter values (prevent clicks/zipper noise during live slider drags & bypass toggles)
     private var curVarispeed = 1.0f
     private var curPreampLinear = 1f
-    private val curEqDb = FloatArray(5)
+    private val curEqDb = FloatArray(EQ_BAND_COUNT)
+    private val targetEqDb = FloatArray(EQ_BAND_COUNT)
     private var curBassGain = 0f
+    private var curStereoWidth = 1.0f
+    private var curClarityAmt = 0f
     private var curHardcoreAmt = 0f
     private var curHardcoreDrive = 0f
     private var curLofiAmt = 0f
     private var curReverbMix = 0f
     private var curReverbMode = ReverbMode.STUDIO
+    private var curPreDelaySamples = 882f
     private var curLimiterEnabled = true
+
+    // Cached per-block control values (reduces per-sample transcendental calls)
+    private var smoothCoeff = 0.0025f
+    private var varispeedSmoothCoeff = 0.004f
+    private var hasActiveEq = false
+    private var hcDriveCoeff = 1.0f
+    private var hcDriveNorm = 0.7616f
+    private var hcSatMix = 0f
+    private var lofiTapeDrive = 1.15f
+    private var lofiTapeNorm = 0.8178f
+    private var claritySheenDrive = 1.0f
+    private var claritySheenNorm = 0.7616f
+    private var clarityHarmMix = 0f
+
+    // Reusable stereo frame output slots (zero per-sample Pair boxing)
+    private var outSampleL = 0f
+    private var outSampleR = 0f
 
     private var sampleRate = 44100
     private var channelCount = 2
@@ -131,13 +156,24 @@ class VelvetDspAudioProcessor : BaseAudioProcessor() {
     private var inChannels: Array<FloatArray> = Array(2) { FloatArray(0) }
     private var inCapacity = 0
 
-    // 5-band Graphic EQ Biquads
-    private val eqBands = Array(5) { StereoBiquad() }
-    private val lastEqDb = FloatArray(5) { Float.NaN }
+    // 10-band Graphic EQ Biquads
+    private val eqBands = Array(EQ_BAND_COUNT) { StereoBiquad() }
+    private val lastEqDb = FloatArray(EQ_BAND_COUNT) { Float.NaN }
 
-    // Biquad states [L, R]
+    // Bass Boost Biquads
     private val bassShelf = StereoBiquad()
     private val bassWarmth = StereoBiquad()
+
+    // Vocal Clarity / Exciter Biquads
+    private val clarityPresence = StereoBiquad()
+    private val clarityAir = StereoBiquad()
+
+    // Mid/Side Stereo Widener 1st-order 120Hz High-Pass state on Side channel
+    private var sideHpCoeff = 0.9832f
+    private var sideHpX = 0f
+    private var sideHpY = 0f
+
+    // Hardcore Biquads
     private val hcSubShelf = StereoBiquad()
     private val hcPunchPeak = StereoBiquad()
     private val hcMidScoop = StereoBiquad()
@@ -154,9 +190,16 @@ class VelvetDspAudioProcessor : BaseAudioProcessor() {
     private var lofiLfoPhase = 0.0
 
     private var lastBassDb = Float.NaN
+    private var lastClarityAmt = Float.NaN
     private var lastHcAmt = Float.NaN
     private var lastHcDrive = Float.NaN
     private var lastLofiAmt = Float.NaN
+
+    // Stereo Pre-Delay ring buffer for Reverb
+    private var preDelayMaxSize = 3528
+    private var preDelayBufL = FloatArray(preDelayMaxSize)
+    private var preDelayBufR = FloatArray(preDelayMaxSize)
+    private var preDelayWriteIdx = 0
 
     // Freeverb stereo delay buffers
     private val combDelaysL = intArrayOf(1116, 1188, 1277, 1356)
@@ -175,6 +218,31 @@ class VelvetDspAudioProcessor : BaseAudioProcessor() {
     private var allPassBufR: Array<FloatArray> = emptyArray()
     private var allPassIdxL = IntArray(2)
     private var allPassIdxR = IntArray(2)
+
+    // Smooth Soft-Knee Stereo-Linked Master Limiter
+    private val limitThreshold = 0.86f
+    private val limitCeiling = 0.985f
+    private var limiterAttackCoeff = 0.985f
+    private var limiterReleaseCoeff = 0.9997f
+    private var limiterGain = 1.0f
+
+    // Per-block telemetry accumulators (audio thread only)
+    private var blockPeakL = 0f
+    private var blockPeakR = 0f
+    private var blockSumSq = 0.0
+    private var blockFrameCount = 0
+    private var blockMinLimiterGain = 1.0f
+    private var blockClippingGuard = false
+    private var smoothedPeakL = 0f
+    private var smoothedPeakR = 0f
+    private var smoothedRms = 0f
+
+    // Lock-free atomic telemetry snapshot (read by UI thread)
+    private val telemetryPeakLeftDbBits = AtomicInteger(SILENT_DB.toRawBits())
+    private val telemetryPeakRightDbBits = AtomicInteger(SILENT_DB.toRawBits())
+    private val telemetryRmsDbBits = AtomicInteger(SILENT_DB.toRawBits())
+    private val telemetryGainReductionDbBits = AtomicInteger(0f.toRawBits())
+    private val telemetryClippingGuardActive = AtomicBoolean(false)
 
     // Visualizer lock-free mono PCM ring buffer
     private val visualizerTapSize = 1024
@@ -197,6 +265,16 @@ class VelvetDspAudioProcessor : BaseAudioProcessor() {
     fun setChainVarispeed(speed: Float?) {
         chainManagedSpeed = speed
         activeVarispeed = resolveTargetVarispeed(targetState, speed)
+    }
+
+    fun getTelemetry(): DspTelemetry {
+        return DspTelemetry(
+            peakLeftDb = Float.fromBits(telemetryPeakLeftDbBits.get()),
+            peakRightDb = Float.fromBits(telemetryPeakRightDbBits.get()),
+            rmsDb = Float.fromBits(telemetryRmsDbBits.get()),
+            gainReductionDb = Float.fromBits(telemetryGainReductionDbBits.get()),
+            isClippingGuardActive = telemetryClippingGuardActive.get()
+        )
     }
 
     fun getMediaDuration(playoutDuration: Long): Long {
@@ -246,6 +324,16 @@ class VelvetDspAudioProcessor : BaseAudioProcessor() {
         channelCount = inputAudioFormat.channelCount
         encoding = inputAudioFormat.encoding
 
+        // Sample-rate-aware slewing and envelope time constants
+        val srD = sampleRate.toDouble()
+        smoothCoeff = (1.0 - exp(-1.0 / (0.008 * srD))).toFloat().coerceIn(0.0005f, 0.05f)
+        varispeedSmoothCoeff = (1.0 - exp(-1.0 / (0.0055 * srD))).toFloat().coerceIn(0.0008f, 0.08f)
+        // 1st-order RC high-pass at 120Hz for phase-safe side channel widening
+        sideHpCoeff = (1.0 / (1.0 + (2.0 * PI * 120.0) / srD)).toFloat().coerceIn(0.5f, 0.999f)
+        // Soft-knee limiter: fast 1.5ms attack, silky 90ms release
+        limiterAttackCoeff = exp(-1.0 / (0.0015 * srD)).toFloat().coerceIn(0.5f, 0.9995f)
+        limiterReleaseCoeff = exp(-1.0 / (0.090 * srD)).toFloat().coerceIn(0.9f, 0.99995f)
+
         histChannels = Array(channelCount) { FloatArray(4) }
         inChannels = Array(channelCount) { FloatArray(0) }
         inCapacity = 0
@@ -255,11 +343,8 @@ class VelvetDspAudioProcessor : BaseAudioProcessor() {
 
         allocateBuffers(sampleRate)
         resetFilterStates()
-        lastEqDb.fill(Float.NaN)
-        lastBassDb = Float.NaN
-        lastHcAmt = Float.NaN
-        lastHcDrive = Float.NaN
-        lastLofiAmt = Float.NaN
+        invalidateCoefficientCache()
+        resetTelemetry()
         return inputAudioFormat
     }
 
@@ -276,6 +361,13 @@ class VelvetDspAudioProcessor : BaseAudioProcessor() {
         allPassIdxL = IntArray(2)
         allPassIdxR = IntArray(2)
 
+        preDelayMaxSize = (sr * 0.080).toInt().coerceIn(256, 32768)
+        preDelayBufL = FloatArray(preDelayMaxSize)
+        preDelayBufR = FloatArray(preDelayMaxSize)
+        preDelayWriteIdx = 0
+        curPreDelaySamples = (targetState.reverbMode.preDelayMs * 0.001f * sr)
+            .coerceIn(1f, (preDelayMaxSize - 3).toFloat())
+
         lofiDelaySize = (sr * 0.012).toInt().coerceIn(128, 4096)
         lofiDelayL = FloatArray(lofiDelaySize)
         lofiDelayR = FloatArray(lofiDelaySize)
@@ -283,10 +375,23 @@ class VelvetDspAudioProcessor : BaseAudioProcessor() {
         lofiLfoPhase = 0.0
     }
 
+    private fun invalidateCoefficientCache() {
+        lastEqDb.fill(Float.NaN)
+        lastBassDb = Float.NaN
+        lastClarityAmt = Float.NaN
+        lastHcAmt = Float.NaN
+        lastHcDrive = Float.NaN
+        lastLofiAmt = Float.NaN
+    }
+
     private fun resetFilterStates() {
-        eqBands.forEach { it.reset() }
+        for (i in 0 until EQ_BAND_COUNT) eqBands[i].reset()
         bassShelf.reset()
         bassWarmth.reset()
+        clarityPresence.reset()
+        clarityAir.reset()
+        sideHpX = 0f
+        sideHpY = 0f
         hcSubShelf.reset()
         hcPunchPeak.reset()
         hcMidScoop.reset()
@@ -297,6 +402,9 @@ class VelvetDspAudioProcessor : BaseAudioProcessor() {
         lofiDelayL.fill(0f)
         lofiDelayR.fill(0f)
         lofiWriteIdx = 0
+        preDelayBufL.fill(0f)
+        preDelayBufR.fill(0f)
+        preDelayWriteIdx = 0
         for (ch in histChannels) ch.fill(0f)
         varispeedCursor = 0.0
         for (buf in combBufL) buf.fill(0f)
@@ -309,27 +417,79 @@ class VelvetDspAudioProcessor : BaseAudioProcessor() {
         combFilterStoreR.fill(0f)
         allPassIdxL.fill(0)
         allPassIdxR.fill(0)
+        limiterGain = 1.0f
+    }
+
+    private fun resetTelemetry() {
+        blockPeakL = 0f
+        blockPeakR = 0f
+        blockSumSq = 0.0
+        blockFrameCount = 0
+        blockMinLimiterGain = 1.0f
+        blockClippingGuard = false
+        smoothedPeakL = 0f
+        smoothedPeakR = 0f
+        smoothedRms = 0f
+        telemetryPeakLeftDbBits.set(SILENT_DB.toRawBits())
+        telemetryPeakRightDbBits.set(SILENT_DB.toRawBits())
+        telemetryRmsDbBits.set(SILENT_DB.toRawBits())
+        telemetryGainReductionDbBits.set(0f.toRawBits())
+        telemetryClippingGuardActive.set(false)
     }
 
     override fun onFlush() {
         resetFilterStates()
+        resetTelemetry()
         val state = targetState
         val masterOn = state.masterEnabled
         curVarispeed = resolveTargetVarispeed(state, chainManagedSpeed)
         activeVarispeed = curVarispeed
-        curReverbMix = if (masterOn && state.reverbEnabled) state.reverbIntensity.coerceIn(0f, 1f) else 0f
+
+        val eqOn = masterOn && state.eqEnabled
+        curPreampLinear = if (eqOn) {
+            10.0.pow((state.eqPreampDb.coerceIn(-6f, 6f) / 20.0)).toFloat()
+        } else 1f
+        val eqList = if (state.eqBandsDb.size == EQ_BAND_COUNT) {
+            state.eqBandsDb
+        } else {
+            normalizeEqBands(state.eqBandsDb)
+        }
+        for (i in 0 until EQ_BAND_COUNT) {
+            curEqDb[i] = if (eqOn) eqList[i].coerceIn(-12f, 12f) else 0f
+        }
+
         curBassGain = if (masterOn && state.bassBoostEnabled) state.bassIntensity.coerceIn(0f, 1f) else 0f
+        curStereoWidth = if (masterOn && state.stereoWidenerEnabled) state.stereoWidth.coerceIn(0f, 2f) else 1.0f
+        curClarityAmt = if (masterOn && state.clarityEnabled) state.clarityIntensity.coerceIn(0f, 1f) else 0f
         curHardcoreAmt = if (masterOn && state.hardcoreEnabled) state.hardcoreIntensity.coerceIn(0f, 1f) else 0f
         curHardcoreDrive = if (masterOn && state.hardcoreEnabled) state.hardcoreDrive.coerceIn(0f, 1f) else 0f
         curLofiAmt = if (masterOn && state.lofiEnabled) state.lofiIntensity.coerceIn(0f, 1f) else 0f
+        curReverbMix = if (masterOn && state.reverbEnabled) state.reverbIntensity.coerceIn(0f, 1f) else 0f
         curReverbMode = state.reverbMode
+        curPreDelaySamples = (state.reverbMode.preDelayMs * 0.001f * sampleRate)
+            .coerceIn(1f, (preDelayMaxSize - 3).toFloat())
+        curLimiterEnabled = state.limiterEnabled
+        invalidateCoefficientCache()
+        updateCoefficientsIfNeeded()
     }
 
     override fun onReset() {
         resetFilterStates()
+        resetTelemetry()
         visualizerRing.fill(0f)
         visualizerWritePos = 0
         curVarispeed = 1.0f
+        curPreampLinear = 1f
+        curEqDb.fill(0f)
+        curBassGain = 0f
+        curStereoWidth = 1.0f
+        curClarityAmt = 0f
+        curHardcoreAmt = 0f
+        curHardcoreDrive = 0f
+        curLofiAmt = 0f
+        curReverbMix = 0f
+        hasActiveEq = false
+        invalidateCoefficientCache()
     }
 
     override fun onQueueEndOfStream() {
@@ -353,9 +513,9 @@ class VelvetDspAudioProcessor : BaseAudioProcessor() {
                 val right = if (channelCount >= 2) interpolateHistoryOnly(1, i, t) else left
                 val extra0 = if (extraChannels > 0) interpolateHistoryOnly(2, i, t) else 0f
 
-                val processed = processStereoFrame(left, right, lfoInc)
-                val pLeft = processed.first
-                val pRight = processed.second
+                processStereoFrame(left, right, lfoInc)
+                val pLeft = outSampleL
+                val pRight = outSampleR
 
                 if (tapVisualizer) {
                     visualizerRing[ringPos] = (pLeft + pRight) * 0.5f
@@ -365,13 +525,17 @@ class VelvetDspAudioProcessor : BaseAudioProcessor() {
                 writeSampleNormalized(outputBuffer, pLeft)
                 if (channelCount >= 2) writeSampleNormalized(outputBuffer, pRight)
                 for (c in 0 until extraChannels) {
-                    writeSampleNormalized(outputBuffer, if (c == 0) extra0 else interpolateHistoryOnly(2 + c, i, t))
+                    writeSampleNormalized(
+                        outputBuffer,
+                        if (c == 0) extra0 else interpolateHistoryOnly(2 + c, i, t)
+                    )
                 }
 
                 varispeedCursor += curVarispeed.coerceAtLeast(0.50f).toDouble()
                 outFrames++
             }
             if (tapVisualizer) visualizerWritePos = ringPos
+            flushBlockTelemetry()
             varispeedCursor = 0.0
             outputBuffer.flip()
         }
@@ -397,20 +561,32 @@ class VelvetDspAudioProcessor : BaseAudioProcessor() {
         val tPreamp = if (eqOn) {
             10.0.pow((state.eqPreampDb.coerceIn(-6f, 6f) / 20.0)).toFloat()
         } else 1f
-        val targetEq = FloatArray(5) { idx ->
-            if (eqOn) state.eqBandsDb.getOrElse(idx) { 0f }.coerceIn(-12f, 12f) else 0f
+        val eqList = if (state.eqBandsDb.size == EQ_BAND_COUNT) {
+            state.eqBandsDb
+        } else {
+            normalizeEqBands(state.eqBandsDb)
         }
+        for (idx in 0 until EQ_BAND_COUNT) {
+            targetEqDb[idx] = if (eqOn) eqList[idx].coerceIn(-12f, 12f) else 0f
+        }
+
         val tBass = if (masterOn && state.bassBoostEnabled) state.bassIntensity.coerceIn(0f, 1f) else 0f
+        val tWidth = if (masterOn && state.stereoWidenerEnabled) state.stereoWidth.coerceIn(0f, 2f) else 1.0f
+        val tClarity = if (masterOn && state.clarityEnabled) state.clarityIntensity.coerceIn(0f, 1f) else 0f
         val tHardcore = if (masterOn && state.hardcoreEnabled) state.hardcoreIntensity.coerceIn(0f, 1f) else 0f
         val tDrive = if (masterOn && state.hardcoreEnabled) state.hardcoreDrive.coerceIn(0f, 1f) else 0f
         val tLofi = if (masterOn && state.lofiEnabled) state.lofiIntensity.coerceIn(0f, 1f) else 0f
         val tReverb = if (masterOn && state.reverbEnabled) state.reverbIntensity.coerceIn(0f, 1f) else 0f
-        curReverbMode = state.reverbMode
+        val mode = state.reverbMode
+        curReverbMode = mode
+        val tPreDelaySamples = (mode.preDelayMs * 0.001f * sampleRate)
+            .coerceIn(1f, (preDelayMaxSize - 3).toFloat())
         curLimiterEnabled = state.limiterEnabled
 
         val tapVisualizer = visualizerSubscribers.get() > 0
         var ringPos = visualizerWritePos
-        val smooth = 0.0025f
+        val smooth = smoothCoeff
+        val vSmooth = varispeedSmoothCoeff
         val extraChannels = (channelCount - 2).coerceAtLeast(0)
         val lfoInc = (2.0 * PI * 0.55) / sampleRate.toDouble()
 
@@ -426,16 +602,7 @@ class VelvetDspAudioProcessor : BaseAudioProcessor() {
             val tailStart = (frameCount - 4).coerceAtLeast(0)
 
             for (f in 0 until frameCount) {
-                curPreampLinear += (tPreamp - curPreampLinear) * smooth
-                for (b in 0 until 5) {
-                    curEqDb[b] += (targetEq[b] - curEqDb[b]) * smooth
-                }
-                curBassGain += (tBass - curBassGain) * smooth
-                curHardcoreAmt += (tHardcore - curHardcoreAmt) * smooth
-                curHardcoreDrive += (tDrive - curHardcoreDrive) * smooth
-                curLofiAmt += (tLofi - curLofiAmt) * smooth
-                curReverbMix += (tReverb - curReverbMix) * smooth
-
+                slewParameters(tPreamp, tBass, tWidth, tClarity, tHardcore, tDrive, tLofi, tReverb, tPreDelaySamples, smooth)
                 if (f and 31 == 0) {
                     updateCoefficientsIfNeeded()
                 }
@@ -468,9 +635,9 @@ class VelvetDspAudioProcessor : BaseAudioProcessor() {
                     }
                 }
 
-                val processed = processStereoFrame(leftIn, rightIn, lfoInc)
-                val left = processed.first
-                val right = processed.second
+                processStereoFrame(leftIn, rightIn, lfoInc)
+                val left = outSampleL
+                val right = outSampleR
 
                 if (tapVisualizer) {
                     visualizerRing[ringPos] = (left + right) * 0.5f
@@ -487,6 +654,7 @@ class VelvetDspAudioProcessor : BaseAudioProcessor() {
             }
 
             if (tapVisualizer) visualizerWritePos = ringPos
+            flushBlockTelemetry()
             outputBuffer.flip()
             return
         }
@@ -507,17 +675,8 @@ class VelvetDspAudioProcessor : BaseAudioProcessor() {
 
         var outFrameIdx = 0
         while (floor(varispeedCursor).toInt() + 2 < frameCount && outFrameIdx < maxOutFrames) {
-            curVarispeed += (tVarispeed - curVarispeed) * 0.004f
-            curPreampLinear += (tPreamp - curPreampLinear) * smooth
-            for (b in 0 until 5) {
-                curEqDb[b] += (targetEq[b] - curEqDb[b]) * smooth
-            }
-            curBassGain += (tBass - curBassGain) * smooth
-            curHardcoreAmt += (tHardcore - curHardcoreAmt) * smooth
-            curHardcoreDrive += (tDrive - curHardcoreDrive) * smooth
-            curLofiAmt += (tLofi - curLofiAmt) * smooth
-            curReverbMix += (tReverb - curReverbMix) * smooth
-
+            curVarispeed += (tVarispeed - curVarispeed) * vSmooth
+            slewParameters(tPreamp, tBass, tWidth, tClarity, tHardcore, tDrive, tLofi, tReverb, tPreDelaySamples, smooth)
             if (outFrameIdx and 31 == 0) {
                 updateCoefficientsIfNeeded()
             }
@@ -528,9 +687,9 @@ class VelvetDspAudioProcessor : BaseAudioProcessor() {
             val leftIn = catmullRomSample(0, i, t)
             val rightIn = if (channelCount >= 2) catmullRomSample(1, i, t) else leftIn
 
-            val processed = processStereoFrame(leftIn, rightIn, lfoInc)
-            val left = processed.first
-            val right = processed.second
+            processStereoFrame(leftIn, rightIn, lfoInc)
+            val left = outSampleL
+            val right = outSampleR
 
             if (tapVisualizer) {
                 visualizerRing[ringPos] = (left + right) * 0.5f
@@ -561,32 +720,57 @@ class VelvetDspAudioProcessor : BaseAudioProcessor() {
         varispeedCursor -= frameCount.toDouble()
 
         if (tapVisualizer) visualizerWritePos = ringPos
+        flushBlockTelemetry()
         outputBuffer.flip()
+    }
+
+    private fun slewParameters(
+        tPreamp: Float,
+        tBass: Float,
+        tWidth: Float,
+        tClarity: Float,
+        tHardcore: Float,
+        tDrive: Float,
+        tLofi: Float,
+        tReverb: Float,
+        tPreDelaySamples: Float,
+        smooth: Float
+    ) {
+        curPreampLinear += (tPreamp - curPreampLinear) * smooth
+        for (b in 0 until EQ_BAND_COUNT) {
+            curEqDb[b] += (targetEqDb[b] - curEqDb[b]) * smooth
+        }
+        curBassGain += (tBass - curBassGain) * smooth
+        curStereoWidth += (tWidth - curStereoWidth) * smooth
+        curClarityAmt += (tClarity - curClarityAmt) * smooth
+        curHardcoreAmt += (tHardcore - curHardcoreAmt) * smooth
+        curHardcoreDrive += (tDrive - curHardcoreDrive) * smooth
+        curLofiAmt += (tLofi - curLofiAmt) * smooth
+        curReverbMix += (tReverb - curReverbMix) * smooth
+        curPreDelaySamples += (tPreDelaySamples - curPreDelaySamples) * (smooth * 0.5f)
     }
 
     private fun processStereoFrame(
         inLeft: Float,
         inRight: Float,
         lfoInc: Double
-    ): Pair<Float, Float> {
+    ) {
         var left = inLeft
         var right = inRight
 
-        // 1. 5-Band Stereo Equalizer + Preamp
-        val eqActive = abs(curPreampLinear - 1f) > 0.003f ||
-            curEqDb.any { abs(it) > 0.05f }
-        if (eqActive) {
+        // 1. 10-Band Stereo RBJ Biquad Equalizer + Preamp
+        if (hasActiveEq) {
             left *= curPreampLinear
             right *= curPreampLinear
-            for (b in 0 until 5) {
-                if (abs(curEqDb[b]) > 0.05f) {
+            for (b in 0 until EQ_BAND_COUNT) {
+                if (abs(curEqDb[b]) > 0.04f) {
                     left = eqBands[b].processLeft(left)
                     right = eqBands[b].processRight(right)
                 }
             }
         }
 
-        // 2. Bass Boost DSP
+        // 2. Bass Boost DSP (Low-Shelf @ 82Hz + Punch Warmth @ 150Hz)
         if (curBassGain > 0.002f) {
             left = bassShelf.processLeft(left)
             right = bassShelf.processRight(right)
@@ -594,7 +778,20 @@ class VelvetDspAudioProcessor : BaseAudioProcessor() {
             right = bassWarmth.processRight(right)
         }
 
-        // 3. Hardcore DSP (Aggressive multi-band EQ + analog soft-clipping punch)
+        // 3. Vocal Clarity / Exciter (Presence @ 3.2kHz + Air @ 9.5kHz + subtle harmonic sheen)
+        if (curClarityAmt > 0.002f) {
+            var clL = clarityPresence.processLeft(left)
+            var clR = clarityPresence.processRight(right)
+            clL = clarityAir.processLeft(clL)
+            clR = clarityAir.processRight(clR)
+
+            val harmL = tanh((clL * claritySheenDrive).toDouble()).toFloat() / claritySheenNorm
+            val harmR = tanh((clR * claritySheenDrive).toDouble()).toFloat() / claritySheenNorm
+            left = clL * (1f - clarityHarmMix) + harmL * clarityHarmMix
+            right = clR * (1f - clarityHarmMix) + harmR * clarityHarmMix
+        }
+
+        // 4. Hardcore DSP (Aggressive multi-band EQ + musical soft saturation)
         if (curHardcoreAmt > 0.002f) {
             left = hcSubShelf.processLeft(left)
             right = hcSubShelf.processRight(right)
@@ -605,16 +802,13 @@ class VelvetDspAudioProcessor : BaseAudioProcessor() {
             left = hcHighShelf.processLeft(left)
             right = hcHighShelf.processRight(right)
 
-            val drive = 1.0f + curHardcoreAmt * (1.2f + curHardcoreDrive * 1.4f)
-            val norm = tanh(drive.toDouble()).toFloat().coerceAtLeast(0.001f)
-            val satL = tanh((left * drive).toDouble()).toFloat() / norm
-            val satR = tanh((right * drive).toDouble()).toFloat() / norm
-            val satMix = (0.35f + curHardcoreDrive * 0.45f) * curHardcoreAmt
-            left = left * (1f - satMix) + satL * satMix
-            right = right * (1f - satMix) + satR * satMix
+            val satL = tanh((left * hcDriveCoeff).toDouble()).toFloat() / hcDriveNorm
+            val satR = tanh((right * hcDriveCoeff).toDouble()).toFloat() / hcDriveNorm
+            left = left * (1f - hcSatMix) + satL * hcSatMix
+            right = right * (1f - hcSatMix) + satR * hcSatMix
         }
 
-        // 4. Lo-Fi DSP (Warm vintage cassette filtering + subtle tape saturation & wow/flutter)
+        // 5. Lo-Fi DSP (Warm vintage cassette filtering + subtle tape saturation & wow/flutter)
         if (curLofiAmt > 0.002f && lofiDelaySize >= 64) {
             val dryL = left
             val dryR = right
@@ -626,10 +820,8 @@ class VelvetDspAudioProcessor : BaseAudioProcessor() {
             lfL = lofiWarmMid.processLeft(lfL)
             lfR = lofiWarmMid.processRight(lfR)
 
-            val tapeDrive = 1.15f + curLofiAmt * 0.85f
-            val tapeNorm = tanh(tapeDrive.toDouble()).toFloat().coerceAtLeast(0.001f)
-            lfL = tanh((lfL * tapeDrive).toDouble()).toFloat() / tapeNorm
-            lfR = tanh((lfR * tapeDrive).toDouble()).toFloat() / tapeNorm
+            lfL = tanh((lfL * lofiTapeDrive).toDouble()).toFloat() / lofiTapeNorm
+            lfR = tanh((lfR * lofiTapeDrive).toDouble()).toFloat() / lofiTapeNorm
 
             lofiDelayL[lofiWriteIdx] = lfL
             lofiDelayR[lofiWriteIdx] = lfR
@@ -649,15 +841,54 @@ class VelvetDspAudioProcessor : BaseAudioProcessor() {
             right = dryR * (1f - mix) + lofiProcessedR * mix
         }
 
-        // 5. Stereo Freeverb-style Algorithmic Reverb (Room / Studio / Hall / Ambient)
-        if (curReverbMix > 0.002f && combBufL.size == 4) {
+        // 6. Mid/Side Stereo Widener with phase-safe 120Hz high-pass on Side channel
+        if (abs(curStereoWidth - 1.0f) > 0.002f && channelCount >= 2) {
+            val mid = (left + right) * 0.5f
+            val side = (left - right) * 0.5f
+
+            var sideHp = sideHpCoeff * (sideHpY + side - sideHpX)
+            sideHpX = side
+            if (!sideHp.isFinite()) {
+                sideHp = 0f
+                sideHpX = 0f
+            }
+            sideHpY = sideHp
+
+            val sideOut = if (curStereoWidth >= 1.0f) {
+                // Keep sub-120Hz energy strictly phase-coherent & centered while widening mids/highs
+                val sideLow = side - sideHp
+                sideLow + sideHp * curStereoWidth
+            } else {
+                // Narrowing cleanly towards mono
+                side * curStereoWidth
+            }
+            left = mid + sideOut
+            right = mid - sideOut
+        } else {
+            // Keep HPF tracking zero when bypassed
+            sideHpX = 0f
+            sideHpY = 0f
+        }
+
+        // 7. Stereo Freeverb-style Algorithmic Reverb with Stereo Pre-Delay Ring Buffer
+        if (curReverbMix > 0.002f && combBufL.size == 4 && preDelayMaxSize >= 64) {
             val mode = curReverbMode
             val feedback = (mode.feedbackBase + curReverbMix * 0.14f).coerceIn(0.42f, 0.93f)
             val damp = mode.damping
             val wet = curReverbMix * (0.34f + mode.stereoWidth * 0.35f)
             val dry = 1.0f - curReverbMix * 0.16f
 
-            val inMono = (left + right) * 0.5f * 0.28f
+            // Write dry stereo input into pre-delay ring buffer & read delayed tap
+            preDelayBufL[preDelayWriteIdx] = left
+            preDelayBufR[preDelayWriteIdx] = right
+            val delayedInL = readFractionalDelay(preDelayBufL, preDelayWriteIdx, curPreDelaySamples, preDelayMaxSize)
+            val delayedInR = readFractionalDelay(preDelayBufR, preDelayWriteIdx, curPreDelaySamples, preDelayMaxSize)
+            preDelayWriteIdx = (preDelayWriteIdx + 1) % preDelayMaxSize
+
+            // Gentle cross-feed keeps reverb lush and spacious without collapsing stereo image
+            val inCombL = (delayedInL * 0.82f + delayedInR * 0.18f) * 0.27f
+            val inCombR = (delayedInR * 0.82f + delayedInL * 0.18f) * 0.27f
+
             var outL = 0f
             var outR = 0f
 
@@ -666,7 +897,7 @@ class VelvetDspAudioProcessor : BaseAudioProcessor() {
                 val idxL = combIdxL[i]
                 val delayedL = bufL[idxL]
                 combFilterStoreL[i] = delayedL * (1f - damp) + combFilterStoreL[i] * damp
-                bufL[idxL] = inMono + combFilterStoreL[i] * feedback
+                bufL[idxL] = inCombL + combFilterStoreL[i] * feedback
                 combIdxL[i] = (idxL + 1) % bufL.size
                 outL += delayedL
 
@@ -674,7 +905,7 @@ class VelvetDspAudioProcessor : BaseAudioProcessor() {
                 val idxR = combIdxR[i]
                 val delayedR = bufR[idxR]
                 combFilterStoreR[i] = delayedR * (1f - damp) + combFilterStoreR[i] * damp
-                bufR[idxR] = inMono + combFilterStoreR[i] * feedback
+                bufR[idxR] = inCombR + combFilterStoreR[i] * feedback
                 combIdxR[i] = (idxR + 1) % bufR.size
                 outR += delayedR
             }
@@ -695,7 +926,7 @@ class VelvetDspAudioProcessor : BaseAudioProcessor() {
                 allPassIdxR[i] = (idxR + 1) % apR.size
             }
 
-            val cross = (1f - mode.stereoWidth * 0.6f).coerceIn(0.60f, 0.92f)
+            val cross = (1f - mode.stereoWidth * 0.55f).coerceIn(0.62f, 0.92f)
             val crossSide = 1f - cross
             val wetL = outL * cross + outR * crossSide
             val wetR = outR * cross + outL * crossSide
@@ -703,23 +934,97 @@ class VelvetDspAudioProcessor : BaseAudioProcessor() {
             right = right * dry + wetR * wet
         }
 
-        // 6. Master Anti-Clipping Safety Limiter + Headroom Compensation
-        val boostHeadroom = 1.0f / (1.0f + curBassGain * 0.25f + curHardcoreAmt * 0.32f)
+        // 8. Headroom compensation + Smooth Soft-Knee Stereo-Linked Master Limiter
+        val boostHeadroom = 1.0f / (1.0f + curBassGain * 0.22f + curHardcoreAmt * 0.28f + curClarityAmt * 0.08f)
         left *= boostHeadroom
         right *= boostHeadroom
 
         if (!left.isFinite()) left = 0f
         if (!right.isFinite()) right = 0f
 
+        val rawPeak = maxOf(abs(left), abs(right))
         if (curLimiterEnabled) {
-            left = softLimit(left)
-            right = softLimit(right)
+            val desiredGain = if (rawPeak > limitThreshold) {
+                val over = rawPeak - limitThreshold
+                val knee = limitCeiling - limitThreshold
+                val targetPeak = limitThreshold + knee * tanh((over / (knee * 1.4f)).toDouble()).toFloat()
+                (targetPeak / rawPeak).coerceIn(0.05f, 1.0f)
+            } else {
+                1.0f
+            }
+            val envCoeff = if (desiredGain < limiterGain) limiterAttackCoeff else limiterReleaseCoeff
+            limiterGain = desiredGain + (limiterGain - desiredGain) * envCoeff
+            left *= limiterGain
+            right *= limiterGain
+
+            // Transparent residual soft cap protects fast initial attack transients without brickwalling
+            val excessL = abs(left) - limitCeiling
+            if (excessL > 0f) {
+                val capped = limitCeiling + (0.996f - limitCeiling) * tanh((excessL * 60f).toDouble()).toFloat()
+                left = if (left >= 0f) capped else -capped
+            }
+            val excessR = abs(right) - limitCeiling
+            if (excessR > 0f) {
+                val capped = limitCeiling + (0.996f - limitCeiling) * tanh((excessR * 60f).toDouble()).toFloat()
+                right = if (right >= 0f) capped else -capped
+            }
+
+            if (limiterGain < blockMinLimiterGain) blockMinLimiterGain = limiterGain
+            if (limiterGain < 0.96f || rawPeak > limitThreshold) blockClippingGuard = true
         } else {
+            limiterGain += (1.0f - limiterGain) * limiterReleaseCoeff
+            if (rawPeak > 0.995f) blockClippingGuard = true
             left = left.coerceIn(-1f, 1f)
             right = right.coerceIn(-1f, 1f)
         }
 
-        return left to right
+        // 9. Accumulate real-time post-DSP telemetry
+        val absL = abs(left)
+        val absR = abs(right)
+        if (absL > blockPeakL) blockPeakL = absL
+        if (absR > blockPeakR) blockPeakR = absR
+        blockSumSq += 0.5 * (left * left + right * right).toDouble()
+        blockFrameCount++
+
+        outSampleL = left
+        outSampleR = right
+    }
+
+    private fun flushBlockTelemetry() {
+        if (blockFrameCount <= 0) return
+        val blockRms = sqrt(blockSumSq / blockFrameCount.toDouble()).toFloat()
+
+        // Smooth meter ballistics: instant attack, silky release across blocks
+        smoothedPeakL = if (blockPeakL >= smoothedPeakL) blockPeakL else smoothedPeakL * 0.80f + blockPeakL * 0.20f
+        smoothedPeakR = if (blockPeakR >= smoothedPeakR) blockPeakR else smoothedPeakR * 0.80f + blockPeakR * 0.20f
+        smoothedRms = if (blockRms >= smoothedRms) smoothedRms * 0.35f + blockRms * 0.65f else smoothedRms * 0.82f + blockRms * 0.18f
+
+        val peakLDb = ampToDb(smoothedPeakL)
+        val peakRDb = ampToDb(smoothedPeakR)
+        val rmsDb = ampToDb(smoothedRms)
+        val grDb = if (blockMinLimiterGain < 0.9995f) {
+            (-20.0 * log10(blockMinLimiterGain.coerceIn(0.05f, 1.0f).toDouble())).toFloat().coerceIn(0f, 24f)
+        } else {
+            0f
+        }
+
+        telemetryPeakLeftDbBits.set(peakLDb.toRawBits())
+        telemetryPeakRightDbBits.set(peakRDb.toRawBits())
+        telemetryRmsDbBits.set(rmsDb.toRawBits())
+        telemetryGainReductionDbBits.set(grDb.toRawBits())
+        telemetryClippingGuardActive.set(blockClippingGuard)
+
+        blockPeakL = 0f
+        blockPeakR = 0f
+        blockSumSq = 0.0
+        blockFrameCount = 0
+        blockMinLimiterGain = 1.0f
+        blockClippingGuard = false
+    }
+
+    private fun ampToDb(amp: Float): Float {
+        if (!amp.isFinite() || amp <= 0.001f) return SILENT_DB
+        return (20.0 * log10(amp.toDouble())).toFloat().coerceIn(SILENT_DB, 0f)
     }
 
     private fun ensureInCapacity(frames: Int) {
@@ -778,42 +1083,48 @@ class VelvetDspAudioProcessor : BaseAudioProcessor() {
         return buffer[idx0] * (1f - frac) + buffer[idx1] * frac
     }
 
-    private fun softLimit(x: Float): Float {
-        val absX = abs(x)
-        return if (absX <= 0.82f) {
-            x
-        } else {
-            val excess = absX - 0.82f
-            val limited = 0.82f + 0.17f * tanh((excess * 4.5f).toDouble()).toFloat()
-            if (x >= 0f) limited else -limited
-        }
-    }
-
     private fun updateCoefficientsIfNeeded() {
         val fs = sampleRate.toFloat()
-        for (b in 0 until 5) {
+
+        // 10-band Graphic EQ RBJ biquad updates
+        var anyEqActive = abs(curPreampLinear - 1f) > 0.003f
+        for (b in 0 until EQ_BAND_COUNT) {
             val db = curEqDb[b]
-            if (abs(db - lastEqDb[b]) > 0.08f || lastEqDb[b].isNaN()) {
+            if (abs(db) > 0.04f) anyEqActive = true
+            if (abs(db - lastEqDb[b]) > 0.06f || lastEqDb[b].isNaN()) {
                 lastEqDb[b] = db
+                val freq = EQ_BAND_FREQS_HZ[b]
                 when (b) {
-                    0 -> eqBands[0].setLowShelf(fs, 60f, 0.707f, db)
-                    1 -> eqBands[1].setPeaking(fs, 230f, 1.0f, db)
-                    2 -> eqBands[2].setPeaking(fs, 910f, 1.0f, db)
-                    3 -> eqBands[3].setPeaking(fs, 3600f, 1.0f, db)
-                    4 -> eqBands[4].setHighShelf(fs, 14000f, 0.707f, db)
+                    0 -> eqBands[b].setLowShelf(fs, freq, 0.707f, db)
+                    EQ_BAND_COUNT - 1 -> eqBands[b].setHighShelf(fs, freq, 0.707f, db)
+                    else -> eqBands[b].setPeaking(fs, freq, 1.41f, db)
                 }
             }
         }
+        hasActiveEq = anyEqActive
 
+        // Bass Boost: Low-Shelf @ 82Hz + Punch Warmth Peaking @ 150Hz
         val bassDb = curBassGain * 10.5f
-        if (abs(bassDb - lastBassDb) > 0.08f || lastBassDb.isNaN()) {
+        if (abs(bassDb - lastBassDb) > 0.06f || lastBassDb.isNaN()) {
             lastBassDb = bassDb
-            bassShelf.setLowShelf(fs, 85f, 0.707f, bassDb)
-            bassWarmth.setLowShelf(fs, 165f, 0.707f, bassDb * 0.28f)
+            bassShelf.setLowShelf(fs, 82f, 0.707f, bassDb)
+            bassWarmth.setPeaking(fs, 150f, 0.85f, bassDb * 0.30f)
         }
 
-        if (abs(curHardcoreAmt - lastHcAmt) > 0.01f ||
-            abs(curHardcoreDrive - lastHcDrive) > 0.01f ||
+        // Vocal Clarity / Exciter: Presence @ 3.2kHz + Air High-Shelf @ 9.5kHz + harmonic sheen cache
+        if (abs(curClarityAmt - lastClarityAmt) > 0.008f || lastClarityAmt.isNaN()) {
+            lastClarityAmt = curClarityAmt
+            val amt = curClarityAmt
+            clarityPresence.setPeaking(fs, 3200f, 1.15f, amt * 4.5f)
+            clarityAir.setHighShelf(fs, 9500f, 0.707f, amt * 4.0f)
+            claritySheenDrive = 1.0f + amt * 0.85f
+            claritySheenNorm = tanh(claritySheenDrive.toDouble()).toFloat().coerceAtLeast(0.001f)
+            clarityHarmMix = amt * 0.16f
+        }
+
+        // Hardcore multi-band shaping & saturation drive cache
+        if (abs(curHardcoreAmt - lastHcAmt) > 0.008f ||
+            abs(curHardcoreDrive - lastHcDrive) > 0.008f ||
             lastHcAmt.isNaN()
         ) {
             lastHcAmt = curHardcoreAmt
@@ -823,9 +1134,13 @@ class VelvetDspAudioProcessor : BaseAudioProcessor() {
             hcPunchPeak.setPeaking(fs, 62f, 1.35f, amt * 5.0f)
             hcMidScoop.setPeaking(fs, 460f, 1.0f, -amt * (2.5f + curHardcoreDrive * 2.0f))
             hcHighShelf.setHighShelf(fs, 5200f, 0.707f, amt * (4.0f + curHardcoreDrive * 3.0f))
+            hcDriveCoeff = 1.0f + amt * (1.2f + curHardcoreDrive * 1.4f)
+            hcDriveNorm = tanh(hcDriveCoeff.toDouble()).toFloat().coerceAtLeast(0.001f)
+            hcSatMix = (0.35f + curHardcoreDrive * 0.45f) * amt
         }
 
-        if (abs(curLofiAmt - lastLofiAmt) > 0.01f || lastLofiAmt.isNaN()) {
+        // Lo-Fi vintage band-limiting & tape saturation drive cache
+        if (abs(curLofiAmt - lastLofiAmt) > 0.008f || lastLofiAmt.isNaN()) {
             lastLofiAmt = curLofiAmt
             val amt = curLofiAmt.coerceIn(0f, 1f)
             val lpFreq = 6200f - amt * 3400f
@@ -833,6 +1148,8 @@ class VelvetDspAudioProcessor : BaseAudioProcessor() {
             lofiHighPass.setHighPass(fs, hpFreq, 0.707f)
             lofiLowPass.setLowPass(fs, lpFreq, 0.72f)
             lofiWarmMid.setPeaking(fs, 380f, 0.9f, amt * 3.2f)
+            lofiTapeDrive = 1.15f + amt * 0.85f
+            lofiTapeNorm = tanh(lofiTapeDrive.toDouble()).toFloat().coerceAtLeast(0.001f)
         }
     }
 
@@ -967,5 +1284,9 @@ class VelvetDspAudioProcessor : BaseAudioProcessor() {
             a1 = ((-2.0 * cosW0) / a0).toFloat()
             a2 = ((1.0 - alpha) / a0).toFloat()
         }
+    }
+
+    companion object {
+        private const val SILENT_DB = -60f
     }
 }

@@ -10,42 +10,37 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.VelvetWaveApplication
 import com.example.audio.PlaybackUiState
+import com.example.data.remote.OnlineLyricsResult
 import com.example.model.AlbumGroup
 import com.example.model.AppAccentTheme
 import com.example.model.ArtistGroup
 import com.example.model.AudioEffectPreset
 import com.example.model.AudioEffectsState
-import com.example.model.AudioLatencyMode
 import com.example.model.AudioTrack
-import com.example.model.DetectedKeyInfo
+import com.example.model.DataSaverMode
+import com.example.model.DspTelemetry
+import com.example.model.EQ_BAND_COUNT
 import com.example.model.EqPreset
 import com.example.model.FolderGroup
 import com.example.model.GenreGroup
-import com.example.model.HarmonyMode
-import com.example.model.HarmonyVoicingPreset
 import com.example.model.LibraryLayoutMode
 import com.example.model.LibrarySortOption
-import com.example.data.remote.OnlineLyricsResult
-import com.example.model.LiveAudioFxState
-import com.example.model.LiveFxTelemetry
 import com.example.model.LrcParser
 import com.example.model.LyricsLookupStatus
 import com.example.model.LyricsUiState
+import com.example.model.NetworkQuality
 import com.example.model.Playlist
-import com.example.model.ProcessingQuality
 import com.example.model.ReverbMode
 import com.example.model.TrackLyrics
 import com.example.model.UserSettings
 import com.example.model.VisualizerBackground
 import com.example.model.VisualizerFrame
 import com.example.model.VisualizerStyle
-import com.example.model.VocalSeparationQuality
+import com.example.model.normalizeEqBands
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -84,8 +79,6 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     private val prefs = app.preferencesRepository
     private val playback = app.playbackController
     private val dsp = app.dspProcessor
-    private val liveFx = app.liveAudioFxProcessor
-    private val keyDetector = app.musicalKeyDetector
     private val analyzer = app.visualizerAnalyzer
 
     private val _hasAudioPermission = MutableStateFlow(false)
@@ -108,20 +101,29 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     private val _effectsState = MutableStateFlow(AudioEffectsState())
     val effectsState: StateFlow<AudioEffectsState> = _effectsState.asStateFlow()
 
-    private val _liveFxState = MutableStateFlow(LiveAudioFxState())
-    val liveFxState: StateFlow<LiveAudioFxState> = _liveFxState.asStateFlow()
-
-    private val _detectedKeyInfo = MutableStateFlow(DetectedKeyInfo())
-    val detectedKeyInfo: StateFlow<DetectedKeyInfo> = _detectedKeyInfo.asStateFlow()
-
-    private val _liveFxTelemetry = MutableStateFlow(LiveFxTelemetry.EMPTY)
-    val liveFxTelemetry: StateFlow<LiveFxTelemetry> = _liveFxTelemetry.asStateFlow()
+    private val _dspTelemetry = MutableStateFlow(DspTelemetry.SILENT)
+    val dspTelemetry: StateFlow<DspTelemetry> = _dspTelemetry.asStateFlow()
 
     private val _userSettings = MutableStateFlow(UserSettings())
     val userSettings: StateFlow<UserSettings> = _userSettings.asStateFlow()
 
     private val _visualizerFrame = MutableStateFlow(VisualizerFrame.EMPTY)
     val visualizerFrame: StateFlow<VisualizerFrame> = _visualizerFrame.asStateFlow()
+
+    val networkQuality: StateFlow<NetworkQuality> = connectivity.networkQuality
+
+    val isLowBandwidth: StateFlow<Boolean> = combine(
+        connectivity.networkQuality,
+        _userSettings.map { it.dataSaverMode }.distinctUntilChanged()
+    ) { _, mode ->
+        connectivity.shouldUseDataSaver(mode)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    val lyricsCacheCount: StateFlow<Int> = repository.countCachedLyrics()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    private val _lyricsCacheBytes = MutableStateFlow(0L)
+    val lyricsCacheBytes: StateFlow<Long> = _lyricsCacheBytes.asStateFlow()
 
     val playlists: StateFlow<List<Playlist>> = repository.playlists.stateIn(
         scope = viewModelScope,
@@ -312,16 +314,28 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
         currentLyrics,
         _lyricsLookupStates,
         _lyricsSourceLabels,
-        connectivity.isOnline
-    ) { track, lyrics, lookupMap, sourceMap, isOnline ->
+        connectivity.isOnline,
+        isLowBandwidth
+    ) { arr ->
+        val track = arr[0] as AudioTrack?
+        val lyrics = arr[1] as TrackLyrics?
+        @Suppress("UNCHECKED_CAST")
+        val lookupMap = arr[2] as Map<String, LyricsLookupStatus>
+        @Suppress("UNCHECKED_CAST")
+        val sourceMap = arr[3] as Map<String, String>
+        val isOnline = arr[4] as Boolean
+        val lowBw = arr[5] as Boolean
+
         if (track == null) {
-            LyricsUiState(isOnline = isOnline)
+            LyricsUiState(isOnline = isOnline, isLowBandwidth = lowBw)
         } else {
             val hasLines = lyrics != null && lyrics.lines.isNotEmpty()
+            val lookupStatus = lookupMap[track.uriString]
             val status = when {
-                lookupMap[track.uriString] == LyricsLookupStatus.FETCHING_ONLINE -> LyricsLookupStatus.FETCHING_ONLINE
+                lookupStatus == LyricsLookupStatus.FETCHING_ONLINE -> LyricsLookupStatus.FETCHING_ONLINE
+                lookupStatus == LyricsLookupStatus.RETRYING_SLOW_NETWORK -> LyricsLookupStatus.RETRYING_SLOW_NETWORK
                 hasLines -> LyricsLookupStatus.LOADED
-                else -> lookupMap[track.uriString] ?: if (isOnline) LyricsLookupStatus.IDLE else LyricsLookupStatus.OFFLINE_UNAVAILABLE
+                else -> lookupStatus ?: if (isOnline) LyricsLookupStatus.IDLE else LyricsLookupStatus.OFFLINE_UNAVAILABLE
             }
             val sourceLabel = sourceMap[track.uriString] ?: when {
                 hasLines && lyrics?.isSynced == true -> "Synced Lyrics"
@@ -333,8 +347,10 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
                 trackTitle = track.title,
                 trackArtist = track.artist,
                 lyrics = lyrics,
-                isLoading = status == LyricsLookupStatus.FETCHING_ONLINE,
+                isLoading = status == LyricsLookupStatus.FETCHING_ONLINE ||
+                    status == LyricsLookupStatus.RETRYING_SLOW_NETWORK,
                 isOnline = isOnline,
+                isLowBandwidth = lowBw,
                 status = status,
                 sourceLabel = sourceLabel
             )
@@ -342,13 +358,12 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LyricsUiState())
 
     private var visualizerJob: Job? = null
-    private var liveFxTelemetryJob: Job? = null
-    private var keyDetectionJob: Job? = null
+    private var dspTelemetryJob: Job? = null
     private var scanJob: Job? = null
     private var silentSyncJob: Job? = null
     private var lyricsFetchJob: Job? = null
     private var activeVisualizerCount = 0
-    private var activeLiveFxUiCount = 0
+    private var activeDspUiCount = 0
     private var mediaObserverRegistered = false
 
     private val mediaObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
@@ -369,34 +384,31 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
             runCatching {
                 val initialSettings = prefs.userSettings.first()
                 _userSettings.value = initialSettings
+                playback.setCrossfadeDurationSec(initialSettings.crossfadeDurationSec)
                 val initialEffects = prefs.effectsState.first()
                 _effectsState.value = initialEffects
                 app.currentEffectsState.value = initialEffects
                 playback.applyEffects(initialEffects)
-
-                val initialLiveFx = prefs.liveFxState.first()
-                _liveFxState.value = initialLiveFx
-                app.currentLiveFxState.value = initialLiveFx
-                liveFx.updateState(initialLiveFx)
+                refreshLyricsCacheBytes()
             }
         }
         viewModelScope.launch {
-            prefs.userSettings.collect { _userSettings.value = it }
+            prefs.userSettings.collect { settings ->
+                _userSettings.value = settings
+                playback.setCrossfadeDurationSec(settings.crossfadeDurationSec)
+            }
         }
         viewModelScope.launch {
             playbackState
                 .map { it.currentTrack }
                 .distinctUntilChanged { old, new -> old?.uriString == new?.uriString }
                 .collect { track ->
-                    // Reset offline musical key estimator whenever a new song starts
-                    keyDetector.reset()
-                    _detectedKeyInfo.value = DetectedKeyInfo()
                     if (track != null) {
                         resolveLyricsForTrack(track)
                     }
                 }
         }
-        // Automatically fetch lyrics when internet reconnects for the active track
+        // Automatically retry lyrics when internet reconnects for the active track
         viewModelScope.launch {
             connectivity.isOnline
                 .collect { online ->
@@ -411,21 +423,8 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
                                 status == LyricsLookupStatus.OFFLINE_UNAVAILABLE ||
                                 status == LyricsLookupStatus.ERROR)
                         ) {
-                            fetchOnlineLyricsForTrack(track, forceRetry = true)
+                            fetchOnlineLyricsForTrack(track, forceRetry = false)
                         }
-                    }
-                }
-        }
-        // Automatically analyze playing audio offline for Musical Key Detection (tracks key changes too)
-        viewModelScope.launch {
-            playbackState
-                .map { it.isPlaying }
-                .distinctUntilChanged()
-                .collect { playing ->
-                    if (playing) {
-                        startKeyDetectionLoop()
-                    } else {
-                        stopKeyDetectionLoop()
                     }
                 }
         }
@@ -464,9 +463,10 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     override fun onCleared() {
-        stopKeyDetectionLoop()
-        liveFxTelemetryJob?.cancel()
+        visualizerJob?.cancel()
+        dspTelemetryJob?.cancel()
         silentSyncJob?.cancel()
+        lyricsFetchJob?.cancel()
         if (mediaObserverRegistered) {
             runCatching { app.contentResolver.unregisterContentObserver(mediaObserver) }
             mediaObserverRegistered = false
@@ -553,7 +553,7 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
         viewModelScope.launch { prefs.toggleFavorite(uriString) }
     }
 
-    // Lyrics
+    // Lyrics & Low-Bandwidth Cache
     private suspend fun resolveLyricsForTrack(track: AudioTrack) {
         val saved = repository.getTrackLyrics(track.uriString)
         if (saved != null && saved.rawLyrics.isNotBlank()) {
@@ -588,6 +588,7 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
             _lyricsLookupStates.value = _lyricsLookupStates.value + (track.uriString to LyricsLookupStatus.OFFLINE_UNAVAILABLE)
             return
         }
+        val lowBandwidth = connectivity.shouldUseDataSaver(_userSettings.value.dataSaverMode)
         attemptedOnlineUris.add(track.uriString)
         lyricsFetchJob?.cancel()
         lyricsFetchJob = viewModelScope.launch {
@@ -595,12 +596,18 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
             try {
                 val result = onlineLyrics.fetchAndCacheLyrics(
                     track = track,
-                    defaultOffsetMs = _userSettings.value.defaultLyricsOffsetMs
+                    defaultOffsetMs = _userSettings.value.defaultLyricsOffsetMs,
+                    lowBandwidth = lowBandwidth,
+                    forceRefresh = forceRetry,
+                    onRetrying = {
+                        _lyricsLookupStates.value = _lyricsLookupStates.value + (track.uriString to LyricsLookupStatus.RETRYING_SLOW_NETWORK)
+                    }
                 )
                 when (result) {
                     is OnlineLyricsResult.Found -> {
                         _lyricsLookupStates.value = _lyricsLookupStates.value + (track.uriString to LyricsLookupStatus.LOADED)
                         _lyricsSourceLabels.value = _lyricsSourceLabels.value + (track.uriString to result.sourceLabel)
+                        refreshLyricsCacheBytes()
                     }
                     OnlineLyricsResult.Offline -> {
                         attemptedOnlineUris.remove(track.uriString)
@@ -616,7 +623,8 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
                 }
             } catch (ce: CancellationException) {
                 attemptedOnlineUris.remove(track.uriString)
-                if (_lyricsLookupStates.value[track.uriString] == LyricsLookupStatus.FETCHING_ONLINE) {
+                val curStatus = _lyricsLookupStates.value[track.uriString]
+                if (curStatus == LyricsLookupStatus.FETCHING_ONLINE || curStatus == LyricsLookupStatus.RETRYING_SLOW_NETWORK) {
                     val fallback = if (connectivity.isCurrentlyOnline()) {
                         LyricsLookupStatus.IDLE
                     } else {
@@ -642,6 +650,7 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
                 _lyricsLookupStates.value = _lyricsLookupStates.value + (trackUri to LyricsLookupStatus.LOADED)
                 _lyricsSourceLabels.value = _lyricsSourceLabels.value + (trackUri to "Saved")
             }
+            refreshLyricsCacheBytes()
         }
     }
 
@@ -663,6 +672,22 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
             } else {
                 updateSettings { it.copy(defaultLyricsOffsetMs = clamped) }
             }
+        }
+    }
+
+    fun clearLyricsCache() {
+        viewModelScope.launch {
+            repository.deleteAllLyrics()
+            attemptedOnlineUris.clear()
+            _lyricsLookupStates.value = emptyMap()
+            _lyricsSourceLabels.value = emptyMap()
+            refreshLyricsCacheBytes()
+        }
+    }
+
+    fun refreshLyricsCacheBytes() {
+        viewModelScope.launch {
+            _lyricsCacheBytes.value = runCatching { repository.getTotalLyricsBytes() }.getOrDefault(0L)
         }
     }
 
@@ -691,7 +716,7 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
         viewModelScope.launch { repository.moveTrackInPlaylist(playlistId, fromIndex, toIndex) }
     }
 
-    // Real-Time DSP Effects Controls (live-updating without interrupting playback)
+    // Real-Time Studio DSP Controls (live-updating without interrupting playback)
     private fun applyAndSaveEffects(transform: (AudioEffectsState) -> AudioEffectsState) {
         val next = transform(_effectsState.value)
         _effectsState.value = next
@@ -722,6 +747,8 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
                 eqPreampDb = 0f,
                 reverbEnabled = false,
                 bassBoostEnabled = false,
+                lofiEnabled = false,
+                hardcoreEnabled = false,
                 activePreset = AudioEffectPreset.NIGHTCORE
             )
             AudioEffectPreset.SLOW -> cur.copy(
@@ -731,7 +758,10 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
                 pitchLinkedToSpeed = true,
                 reverbEnabled = true,
                 reverbMode = ReverbMode.STUDIO,
-                reverbIntensity = 0.48f,
+                reverbIntensity = 0.50f,
+                stereoWidenerEnabled = true,
+                stereoWidth = 1.32f,
+                lofiEnabled = false,
                 activePreset = AudioEffectPreset.SLOW
             )
             AudioEffectPreset.SUPER_SLOW -> cur.copy(
@@ -741,7 +771,10 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
                 pitchLinkedToSpeed = true,
                 reverbEnabled = true,
                 reverbMode = ReverbMode.AMBIENT,
-                reverbIntensity = 0.68f,
+                reverbIntensity = 0.70f,
+                stereoWidenerEnabled = true,
+                stereoWidth = 1.50f,
+                lofiEnabled = false,
                 activePreset = AudioEffectPreset.SUPER_SLOW
             )
             AudioEffectPreset.BASS -> cur.copy(
@@ -753,7 +786,7 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
                 eqBandsDb = EqPreset.BASS.bandsDb,
                 eqPreampDb = EqPreset.BASS.preampDb,
                 bassBoostEnabled = true,
-                bassIntensity = 0.72f,
+                bassIntensity = 0.78f,
                 activePreset = AudioEffectPreset.BASS
             )
             AudioEffectPreset.VOCAL -> cur.copy(
@@ -764,8 +797,44 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
                 eqPreset = EqPreset.VOCAL,
                 eqBandsDb = EqPreset.VOCAL.bandsDb,
                 eqPreampDb = EqPreset.VOCAL.preampDb,
+                clarityEnabled = true,
+                clarityIntensity = 0.65f,
                 bassBoostEnabled = false,
                 activePreset = AudioEffectPreset.VOCAL
+            )
+            AudioEffectPreset.STUDIO -> cur.copy(
+                masterEnabled = true,
+                speed = 1.00f,
+                pitch = 1.00f,
+                eqEnabled = true,
+                eqPreset = EqPreset.CINEMATIC,
+                eqBandsDb = EqPreset.CINEMATIC.bandsDb,
+                eqPreampDb = EqPreset.CINEMATIC.preampDb,
+                stereoWidenerEnabled = true,
+                stereoWidth = 1.38f,
+                clarityEnabled = true,
+                clarityIntensity = 0.52f,
+                reverbEnabled = true,
+                reverbMode = ReverbMode.STUDIO,
+                reverbIntensity = 0.24f,
+                limiterEnabled = true,
+                lofiEnabled = false,
+                hardcoreEnabled = false,
+                activePreset = AudioEffectPreset.STUDIO
+            )
+            AudioEffectPreset.LOFI -> cur.copy(
+                masterEnabled = true,
+                speed = 0.90f,
+                pitch = 0.90f,
+                pitchLinkedToSpeed = true,
+                lofiEnabled = true,
+                lofiIntensity = 0.68f,
+                reverbEnabled = true,
+                reverbMode = ReverbMode.ROOM,
+                reverbIntensity = 0.42f,
+                clarityEnabled = false,
+                hardcoreEnabled = false,
+                activePreset = AudioEffectPreset.LOFI
             )
         }
     }
@@ -806,9 +875,8 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun setEqBand(index: Int, gainDb: Float) = applyAndSaveEffects { cur ->
-        if (index !in 0..4) return@applyAndSaveEffects cur
-        val updated = cur.eqBandsDb.toMutableList()
-        while (updated.size < 5) updated.add(0f)
+        if (index !in 0 until EQ_BAND_COUNT) return@applyAndSaveEffects cur
+        val updated = normalizeEqBands(cur.eqBandsDb).toMutableList()
         updated[index] = gainDb.coerceIn(-12f, 12f)
         cur.copy(
             masterEnabled = true,
@@ -868,6 +936,30 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
         )
     }
 
+    fun toggleStereoWidener() = applyAndSaveEffects {
+        it.copy(masterEnabled = true, stereoWidenerEnabled = !it.stereoWidenerEnabled)
+    }
+
+    fun setStereoWidth(width: Float) = applyAndSaveEffects {
+        it.copy(
+            masterEnabled = true,
+            stereoWidenerEnabled = true,
+            stereoWidth = width.coerceIn(0f, 2f)
+        )
+    }
+
+    fun toggleClarity() = applyAndSaveEffects {
+        it.copy(masterEnabled = true, clarityEnabled = !it.clarityEnabled)
+    }
+
+    fun setClarityIntensity(intensity: Float) = applyAndSaveEffects {
+        it.copy(
+            masterEnabled = true,
+            clarityEnabled = true,
+            clarityIntensity = intensity.coerceIn(0f, 1f)
+        )
+    }
+
     fun toggleHardcore() = applyAndSaveEffects {
         it.copy(masterEnabled = true, hardcoreEnabled = !it.hardcoreEnabled)
     }
@@ -912,12 +1004,14 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     fun updateSettings(transform: (UserSettings) -> UserSettings) {
         val next = transform(_userSettings.value)
         _userSettings.value = next
+        playback.setCrossfadeDurationSec(next.crossfadeDurationSec)
         viewModelScope.launch { prefs.saveUserSettings(next) }
     }
 
     fun setAccentTheme(theme: AppAccentTheme) = updateSettings { it.copy(accentTheme = theme) }
     fun setVisualizerStyle(style: VisualizerStyle) = updateSettings { it.copy(visualizerStyle = style) }
     fun setVisualizerBackground(bg: VisualizerBackground) = updateSettings { it.copy(visualizerBackground = bg) }
+    fun setDataSaverMode(mode: DataSaverMode) = updateSettings { it.copy(dataSaverMode = mode) }
 
     // Visualizer lifecycle management (zero CPU when hidden)
     fun registerVisualizerObserver() {
@@ -947,112 +1041,30 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
                 val sens = _userSettings.value.visualizerSensitivity
                 val frame = analyzer.sampleFrame(playing, sens)
                 _visualizerFrame.value = frame
-                delay(if (playing) 22L else 75L)
+                delay(if (playing) 18L else 70L)
             }
         }
     }
 
-    // LIVE AUDIO FX: Offline Diatonic Vocal Harmony & Automatic Musical Key Detection
-    private fun applyAndSaveLiveFx(transform: (LiveAudioFxState) -> LiveAudioFxState) {
-        val next = transform(_liveFxState.value)
-        _liveFxState.value = next
-        app.currentLiveFxState.value = next
-        liveFx.updateState(next)
-        viewModelScope.launch { prefs.saveLiveFxState(next) }
-    }
-
-    fun setHarmonyEnabled(enabled: Boolean) = applyAndSaveLiveFx { it.copy(harmonyEnabled = enabled) }
-    fun setHarmonyMode(mode: HarmonyMode) = applyAndSaveLiveFx { it.copy(harmonyMode = mode) }
-    fun applyHarmonyVoicingPreset(preset: HarmonyVoicingPreset) = applyAndSaveLiveFx { cur ->
-        cur.copy(harmonyEnabled = true, selectedIntervals = preset.intervals)
-    }
-    fun setHarmonyIntensity(value: Float) = applyAndSaveLiveFx {
-        it.copy(harmonyIntensity = value.coerceIn(0f, 1f))
-    }
-    fun setHarmonyVolume(value: Float) = applyAndSaveLiveFx {
-        it.copy(harmonyVolume = value.coerceIn(0f, 1.3f))
-    }
-    fun setInstrumentalHarmonyIntensity(value: Float) = applyAndSaveLiveFx {
-        it.copy(instrumentalHarmonyIntensity = value.coerceIn(0f, 1f))
-    }
-    fun setInstrumentalHarmonyVolume(value: Float) = applyAndSaveLiveFx {
-        it.copy(instrumentalHarmonyVolume = value.coerceIn(0f, 1.3f))
-    }
-
-    fun setVocalSeparationQuality(quality: VocalSeparationQuality) = applyAndSaveLiveFx {
-        it.copy(vocalSeparationQuality = quality)
-    }
-    fun setProcessingQuality(quality: ProcessingQuality) = applyAndSaveLiveFx {
-        it.copy(processingQuality = quality)
-    }
-    fun setAudioLatencyMode(mode: AudioLatencyMode) = applyAndSaveLiveFx {
-        it.copy(latencyMode = mode)
-    }
-    fun setLiveFxOutputVolume(volume: Float) = applyAndSaveLiveFx {
-        it.copy(outputVolume = volume.coerceIn(0.2f, 1.5f))
-    }
-    fun resetLiveFx() = applyAndSaveLiveFx { cur ->
-        LiveAudioFxState(
-            detectedKey = cur.detectedKey,
-            detectedScale = cur.detectedScale
-        )
-    }
-
-    private fun startKeyDetectionLoop() {
-        if (keyDetectionJob?.isActive == true) return
-        liveFx.keyDetectorSubscribers.incrementAndGet()
-        keyDetectionJob = viewModelScope.launch {
-            try {
-                while (isActive) {
-                    delay(420L)
-                    if (!playbackState.value.isPlaying) continue
-                    val info = withContext(Dispatchers.Default) {
-                        keyDetector.analyzeFromLiveTap()
-                    }
-                    _detectedKeyInfo.value = info
-                    if (info.isDetected) {
-                        val cur = _liveFxState.value
-                        if (cur.detectedKey != info.key || cur.detectedScale != info.scale) {
-                            val updated = cur.copy(
-                                detectedKey = info.key,
-                                detectedScale = info.scale
-                            )
-                            _liveFxState.value = updated
-                            app.currentLiveFxState.value = updated
-                            liveFx.updateState(updated)
-                        }
-                    }
-                }
-            } finally {
-                val rem = liveFx.keyDetectorSubscribers.decrementAndGet()
-                if (rem < 0) liveFx.keyDetectorSubscribers.set(0)
-            }
-        }
-    }
-
-    private fun stopKeyDetectionLoop() {
-        keyDetectionJob?.cancel()
-        keyDetectionJob = null
-    }
-
-    fun registerLiveFxUiObserver() {
-        activeLiveFxUiCount++
-        if (liveFxTelemetryJob?.isActive != true) {
-            liveFxTelemetryJob = viewModelScope.launch {
-                while (isActive && activeLiveFxUiCount > 0) {
-                    _liveFxTelemetry.value = liveFx.getTelemetry()
-                    delay(if (playbackState.value.isPlaying) 55L else 140L)
+    // Live DSP VU Telemetry lifecycle management (zero CPU when Sound Studio is closed)
+    fun registerDspTelemetryObserver() {
+        activeDspUiCount++
+        if (dspTelemetryJob?.isActive != true) {
+            dspTelemetryJob = viewModelScope.launch {
+                while (isActive && activeDspUiCount > 0) {
+                    _dspTelemetry.value = dsp.getTelemetry()
+                    delay(if (playbackState.value.isPlaying) 45L else 150L)
                 }
             }
         }
     }
 
-    fun unregisterLiveFxUiObserver() {
-        activeLiveFxUiCount = (activeLiveFxUiCount - 1).coerceAtLeast(0)
-        if (activeLiveFxUiCount == 0) {
-            liveFxTelemetryJob?.cancel()
-            liveFxTelemetryJob = null
-            _liveFxTelemetry.value = LiveFxTelemetry.EMPTY
+    fun unregisterDspTelemetryObserver() {
+        activeDspUiCount = (activeDspUiCount - 1).coerceAtLeast(0)
+        if (activeDspUiCount == 0) {
+            dspTelemetryJob?.cancel()
+            dspTelemetryJob = null
+            _dspTelemetry.value = DspTelemetry.SILENT
         }
     }
 }

@@ -65,9 +65,12 @@ class PlaybackService : MediaSessionService() {
 
         val app = application as VelvetWaveApplication
         val dspProcessor = app.dspProcessor
-        val liveFxProcessor = app.liveAudioFxProcessor
 
         val renderersFactory = object : DefaultRenderersFactory(this) {
+            init {
+                setEnableFloatOutput(true)
+            }
+
             override fun buildAudioSink(
                 context: Context,
                 enableFloatOutput: Boolean,
@@ -76,7 +79,7 @@ class PlaybackService : MediaSessionService() {
                 return DefaultAudioSink.Builder(context)
                     .setEnableFloatOutput(enableFloatOutput)
                     .setEnableAudioTrackPlaybackParams(false)
-                    .setAudioProcessorChain(VelvetAudioProcessorChain(dspProcessor, liveFxProcessor))
+                    .setAudioProcessorChain(VelvetAudioProcessorChain(dspProcessor))
                     .build()
             }
 
@@ -323,6 +326,9 @@ class PlaybackService : MediaSessionService() {
                             MediaItem.Builder()
                                 .setMediaId(track.uriString)
                                 .setUri(Uri.parse(track.uriString))
+                                .apply {
+                                    if (track.mimeType.isNotBlank()) setMimeType(track.mimeType)
+                                }
                                 .setMediaMetadata(metadata)
                                 .build()
                         }

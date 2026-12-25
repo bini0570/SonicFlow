@@ -130,6 +130,97 @@ class VelvetDspAudioProcessorTest {
     }
 
     @Test
+    fun `ten band EQ boosts 1kHz band cleanly and reports live DSP telemetry`() {
+        val dsp = VelvetDspAudioProcessor()
+        dsp.updateEffectsState(AudioEffectsState(masterEnabled = true))
+        val flatMid = processStereoSine(dsp, freqHz = 1000f, amplitude = 0.20f)
+        val flatTelemetry = dsp.getTelemetry()
+        assertTrue("Expected active peak telemetry > -40dB, got ${flatTelemetry.peakLeftDb}", flatTelemetry.peakLeftDb > -40f)
+
+        val bands10 = MutableList(10) { 0f }
+        bands10[5] = 9.0f // 1kHz band
+        dsp.updateEffectsState(
+            AudioEffectsState(
+                masterEnabled = true,
+                eqEnabled = true,
+                eqPreampDb = 0f,
+                eqBandsDb = bands10,
+                eqPreset = EqPreset.CUSTOM
+            )
+        )
+        val boostedMid = processStereoSine(dsp, freqHz = 1000f, amplitude = 0.20f)
+        assertTrue(
+            "Expected 1kHz 10-band EQ boost RMS (${rms(boostedMid)}) > Flat RMS (${rms(flatMid)})",
+            rms(boostedMid) > rms(flatMid) * 1.6f
+        )
+    }
+
+    @Test
+    fun `stereo widener expands high frequency side difference while staying bounded`() {
+        val dsp = VelvetDspAudioProcessor()
+        val format = AudioProcessor.AudioFormat(44100, 2, C.ENCODING_PCM_16BIT)
+        dsp.configure(format)
+        dsp.flush()
+
+        fun sideRmsForWidth(enabled: Boolean, width: Float): Float {
+            dsp.updateEffectsState(
+                AudioEffectsState(
+                    masterEnabled = true,
+                    stereoWidenerEnabled = enabled,
+                    stereoWidth = width
+                )
+            )
+            dsp.flush()
+            val frames = 4096
+            val input = ByteBuffer.allocateDirect(frames * 4).order(ByteOrder.LITTLE_ENDIAN)
+            for (i in 0 until frames) {
+                val l = (sin(2.0 * PI * 2000.0 * i / 44100.0) * 0.35 * 32767.0).toInt().toShort()
+                val r = (sin(2.0 * PI * 2250.0 * i / 44100.0) * 0.35 * 32767.0).toInt().toShort()
+                input.putShort(l)
+                input.putShort(r)
+            }
+            input.flip()
+            dsp.queueInput(input)
+            val out = dsp.output
+            var sumSq = 0.0
+            var count = 0
+            while (out.remaining() >= 4) {
+                val l = out.short / 32768.0
+                val r = out.short / 32768.0
+                if (count > frames / 2) {
+                    val side = (l - r) * 0.5
+                    sumSq += side * side
+                }
+                count++
+            }
+            return sqrt(sumSq / (count - frames / 2).coerceAtLeast(1)).toFloat()
+        }
+
+        val narrowSide = sideRmsForWidth(enabled = true, width = 0.0f)
+        val wideSide = sideRmsForWidth(enabled = true, width = 1.8f)
+        assertTrue(
+            "Expected wide side energy ($wideSide) > mono side energy ($narrowSide)",
+            wideSide > narrowSide * 3f
+        )
+    }
+
+    @Test
+    fun `vocal clarity exciter boosts presence frequencies cleanly`() {
+        val dsp = VelvetDspAudioProcessor()
+        dsp.updateEffectsState(AudioEffectsState(masterEnabled = true))
+        val flat = processStereoSine(dsp, freqHz = 3200f, amplitude = 0.25f)
+
+        dsp.updateEffectsState(
+            AudioEffectsState(masterEnabled = true, clarityEnabled = true, clarityIntensity = 0.9f)
+        )
+        val clear = processStereoSine(dsp, freqHz = 3200f, amplitude = 0.25f)
+        assertTrue(
+            "Expected Vocal Clarity 3.2kHz RMS (${rms(clear)}) > Flat RMS (${rms(flat)})",
+            rms(clear) > rms(flat) * 1.15f
+        )
+    }
+
+    @Test
     fun `hardcore differs noticeably from bass boost on high transients and stays bounded`() {
         val dsp = VelvetDspAudioProcessor()
 

@@ -100,4 +100,14 @@ class MusicRepository(private val musicDao: MusicDao) {
     suspend fun deleteTrackLyrics(trackUri: String) {
         musicDao.deleteLyrics(trackUri)
     }
+
+    fun countCachedLyrics(): Flow<Int> =
+        musicDao.countCachedLyrics()
+
+    suspend fun deleteAllLyrics() {
+        musicDao.deleteAllLyrics()
+    }
+
+    suspend fun getTotalLyricsBytes(): Long =
+        musicDao.getTotalLyricsBytes()
 }

@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
@@ -14,18 +15,14 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.AppAccentTheme
 import com.example.model.AudioEffectPreset
 import com.example.model.AudioEffectsState
-import com.example.model.AudioLatencyMode
+import com.example.model.DataSaverMode
 import com.example.model.EqPreset
-import com.example.model.HarmonyInterval
-import com.example.model.HarmonyMode
 import com.example.model.LibraryLayoutMode
-import com.example.model.LiveAudioFxState
-import com.example.model.ProcessingQuality
 import com.example.model.ReverbMode
 import com.example.model.UserSettings
 import com.example.model.VisualizerBackground
 import com.example.model.VisualizerStyle
-import com.example.model.VocalSeparationQuality
+import com.example.model.normalizeEqBands
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
@@ -50,6 +47,10 @@ class PreferencesRepository(private val context: Context) {
         val REVERB_INTENSITY = floatPreferencesKey("dsp_reverb_intensity")
         val BASS_ENABLED = booleanPreferencesKey("dsp_bass_enabled")
         val BASS_INTENSITY = floatPreferencesKey("dsp_bass_intensity")
+        val STEREO_WIDENER_ENABLED = booleanPreferencesKey("dsp_stereo_widener_enabled")
+        val STEREO_WIDTH = floatPreferencesKey("dsp_stereo_width")
+        val CLARITY_ENABLED = booleanPreferencesKey("dsp_clarity_enabled")
+        val CLARITY_INTENSITY = floatPreferencesKey("dsp_clarity_intensity")
         val HARDCORE_ENABLED = booleanPreferencesKey("dsp_hardcore_enabled")
         val HARDCORE_INTENSITY = floatPreferencesKey("dsp_hardcore_intensity")
         val HARDCORE_DRIVE = floatPreferencesKey("dsp_hardcore_drive")
@@ -72,23 +73,13 @@ class PreferencesRepository(private val context: Context) {
         val AUTO_RESTORE_EFFECTS = booleanPreferencesKey("dsp_auto_restore")
         val KEEP_SCREEN_ON_VIS = booleanPreferencesKey("vis_keep_screen_on")
         val GAPLESS_PLAYBACK = booleanPreferencesKey("playback_gapless")
+        val CROSSFADE_DURATION_SEC = intPreferencesKey("playback_crossfade_sec")
         val LYRICS_OFFLINE_BADGE = booleanPreferencesKey("lyrics_offline_badge")
         val LYRICS_DEFAULT_OFFSET = longPreferencesKey("lyrics_default_offset")
         val NOTIFICATION_OVERLAY = booleanPreferencesKey("ui_notification_overlay")
+        val DATA_SAVER_MODE = stringPreferencesKey("net_data_saver_mode")
+        val SHOW_AUDIO_QUALITY_BADGE = booleanPreferencesKey("ui_show_audio_quality_badge")
         val FAVORITE_URIS = stringSetPreferencesKey("favorite_track_uris")
-
-        // LIVE AUDIO FX persistence
-        val LIVE_HARMONY_ENABLED = booleanPreferencesKey("live_fx_harmony_enabled")
-        val LIVE_HARMONY_MODE = stringPreferencesKey("live_fx_harmony_mode")
-        val LIVE_INTERVALS = stringSetPreferencesKey("live_fx_intervals")
-        val LIVE_HARMONY_INTENSITY = floatPreferencesKey("live_fx_harmony_intensity")
-        val LIVE_HARMONY_VOLUME = floatPreferencesKey("live_fx_harmony_volume")
-        val LIVE_INST_HARMONY_INTENSITY = floatPreferencesKey("live_fx_inst_harmony_intensity")
-        val LIVE_INST_HARMONY_VOLUME = floatPreferencesKey("live_fx_inst_harmony_volume")
-        val LIVE_VOCAL_SEP_QUALITY = stringPreferencesKey("live_fx_vocal_sep_quality")
-        val LIVE_PROC_QUALITY = stringPreferencesKey("live_fx_proc_quality")
-        val LIVE_LATENCY_MODE = stringPreferencesKey("live_fx_latency_mode")
-        val LIVE_OUTPUT_VOLUME = floatPreferencesKey("live_fx_output_volume")
     }
 
     private val safeData: Flow<Preferences> = context.velvetDataStore.data
@@ -101,11 +92,11 @@ class PreferencesRepository(private val context: Context) {
         if (!autoRestore) {
             AudioEffectsState()
         } else {
-            val bands = prefs[Keys.EQ_BANDS]
+            val rawBands = prefs[Keys.EQ_BANDS]
                 ?.split(",")
                 ?.mapNotNull { it.trim().toFloatOrNull()?.coerceIn(-12f, 12f) }
-                ?.takeIf { it.size == 5 }
-                ?: listOf(0f, 0f, 0f, 0f, 0f)
+                .orEmpty()
+            val bands = normalizeEqBands(rawBands)
 
             AudioEffectsState(
                 masterEnabled = prefs[Keys.MASTER_ENABLED] ?: true,
@@ -125,6 +116,10 @@ class PreferencesRepository(private val context: Context) {
                 reverbIntensity = (prefs[Keys.REVERB_INTENSITY] ?: 0.52f).coerceIn(0f, 1f),
                 bassBoostEnabled = prefs[Keys.BASS_ENABLED] ?: false,
                 bassIntensity = (prefs[Keys.BASS_INTENSITY] ?: 0.62f).coerceIn(0f, 1f),
+                stereoWidenerEnabled = prefs[Keys.STEREO_WIDENER_ENABLED] ?: false,
+                stereoWidth = (prefs[Keys.STEREO_WIDTH] ?: 1.35f).coerceIn(0f, 2f),
+                clarityEnabled = prefs[Keys.CLARITY_ENABLED] ?: false,
+                clarityIntensity = (prefs[Keys.CLARITY_INTENSITY] ?: 0.50f).coerceIn(0f, 1f),
                 hardcoreEnabled = prefs[Keys.HARDCORE_ENABLED] ?: false,
                 hardcoreIntensity = (prefs[Keys.HARDCORE_INTENSITY] ?: 0.70f).coerceIn(0f, 1f),
                 hardcoreDrive = (prefs[Keys.HARDCORE_DRIVE] ?: 0.55f).coerceIn(0f, 1f),
@@ -151,11 +146,11 @@ class PreferencesRepository(private val context: Context) {
                 VisualizerStyle.entries.firstOrNull { it.name == name }
             } ?: VisualizerStyle.SPECTRUM_BARS,
             showMiniVisualizerInPlayer = prefs[Keys.SHOW_MINI_VIS] ?: true,
-            visualizerSensitivity = (prefs[Keys.VISUALIZER_SENSITIVITY] ?: 1.15f).coerceIn(0.4f, 2.2f),
-            visualizerHeightDp = (prefs[Keys.VISUALIZER_HEIGHT] ?: 64f).coerceIn(40f, 128f),
+            visualizerSensitivity = (prefs[Keys.VISUALIZER_SENSITIVITY] ?: 1.20f).coerceIn(0.4f, 2.2f),
+            visualizerHeightDp = (prefs[Keys.VISUALIZER_HEIGHT] ?: 68f).coerceIn(40f, 128f),
             visualizerBackground = prefs[Keys.VISUALIZER_BACKGROUND]?.let { name ->
                 VisualizerBackground.entries.firstOrNull { it.name == name }
-            } ?: VisualizerBackground.OBSIDIAN_GLOW,
+            } ?: VisualizerBackground.AURORA_NEBULA,
             showArtwork = prefs[Keys.SHOW_ARTWORK] ?: true,
             showSongInfo = prefs[Keys.SHOW_SONG_INFO] ?: true,
             showVisualizerClock = prefs[Keys.SHOW_VIS_CLOCK] ?: false,
@@ -163,9 +158,14 @@ class PreferencesRepository(private val context: Context) {
             autoRestoreEffects = prefs[Keys.AUTO_RESTORE_EFFECTS] ?: true,
             keepScreenOnVisualizer = prefs[Keys.KEEP_SCREEN_ON_VIS] ?: true,
             gaplessPlayback = prefs[Keys.GAPLESS_PLAYBACK] ?: true,
+            crossfadeDurationSec = (prefs[Keys.CROSSFADE_DURATION_SEC] ?: 0).coerceIn(0, 12),
             showLyricsOfflineBadge = prefs[Keys.LYRICS_OFFLINE_BADGE] ?: true,
             defaultLyricsOffsetMs = prefs[Keys.LYRICS_DEFAULT_OFFSET] ?: 0L,
-            notificationOverlayEnabled = prefs[Keys.NOTIFICATION_OVERLAY] ?: true
+            notificationOverlayEnabled = prefs[Keys.NOTIFICATION_OVERLAY] ?: true,
+            dataSaverMode = prefs[Keys.DATA_SAVER_MODE]?.let { name ->
+                DataSaverMode.entries.firstOrNull { it.name == name }
+            } ?: DataSaverMode.AUTO,
+            showAudioQualityBadge = prefs[Keys.SHOW_AUDIO_QUALITY_BADGE] ?: true
         )
     }
 
@@ -178,7 +178,7 @@ class PreferencesRepository(private val context: Context) {
                 prefs[Keys.PITCH_LINKED] = state.pitchLinkedToSpeed
                 prefs[Keys.EQ_ENABLED] = state.eqEnabled
                 prefs[Keys.EQ_PREAMP] = state.eqPreampDb
-                prefs[Keys.EQ_BANDS] = state.eqBandsDb.joinToString(",")
+                prefs[Keys.EQ_BANDS] = normalizeEqBands(state.eqBandsDb).joinToString(",")
                 prefs[Keys.EQ_PRESET] = state.eqPreset.name
                 prefs[Keys.ACTIVE_PRESET] = state.activePreset.name
                 prefs[Keys.REVERB_ENABLED] = state.reverbEnabled
@@ -186,6 +186,10 @@ class PreferencesRepository(private val context: Context) {
                 prefs[Keys.REVERB_INTENSITY] = state.reverbIntensity
                 prefs[Keys.BASS_ENABLED] = state.bassBoostEnabled
                 prefs[Keys.BASS_INTENSITY] = state.bassIntensity
+                prefs[Keys.STEREO_WIDENER_ENABLED] = state.stereoWidenerEnabled
+                prefs[Keys.STEREO_WIDTH] = state.stereoWidth
+                prefs[Keys.CLARITY_ENABLED] = state.clarityEnabled
+                prefs[Keys.CLARITY_INTENSITY] = state.clarityIntensity
                 prefs[Keys.HARDCORE_ENABLED] = state.hardcoreEnabled
                 prefs[Keys.HARDCORE_INTENSITY] = state.hardcoreIntensity
                 prefs[Keys.HARDCORE_DRIVE] = state.hardcoreDrive
@@ -214,9 +218,12 @@ class PreferencesRepository(private val context: Context) {
                 prefs[Keys.AUTO_RESTORE_EFFECTS] = settings.autoRestoreEffects
                 prefs[Keys.KEEP_SCREEN_ON_VIS] = settings.keepScreenOnVisualizer
                 prefs[Keys.GAPLESS_PLAYBACK] = settings.gaplessPlayback
+                prefs[Keys.CROSSFADE_DURATION_SEC] = settings.crossfadeDurationSec.coerceIn(0, 12)
                 prefs[Keys.LYRICS_OFFLINE_BADGE] = settings.showLyricsOfflineBadge
                 prefs[Keys.LYRICS_DEFAULT_OFFSET] = settings.defaultLyricsOffsetMs
                 prefs[Keys.NOTIFICATION_OVERLAY] = settings.notificationOverlayEnabled
+                prefs[Keys.DATA_SAVER_MODE] = settings.dataSaverMode.name
+                prefs[Keys.SHOW_AUDIO_QUALITY_BADGE] = settings.showAudioQualityBadge
             }
         }
     }
@@ -230,59 +237,6 @@ class PreferencesRepository(private val context: Context) {
             context.velvetDataStore.edit { prefs ->
                 val current = prefs[Keys.FAVORITE_URIS] ?: emptySet()
                 prefs[Keys.FAVORITE_URIS] = if (uriString in current) current - uriString else current + uriString
-            }
-        }
-    }
-
-    val liveFxState: Flow<LiveAudioFxState> = safeData.map { prefs ->
-        val autoRestore = prefs[Keys.AUTO_RESTORE_EFFECTS] ?: true
-        if (!autoRestore) {
-            LiveAudioFxState()
-        } else {
-            val savedIntervals = prefs[Keys.LIVE_INTERVALS]
-                ?.mapNotNull { name -> HarmonyInterval.entries.firstOrNull { it.name == name } }
-                ?.toSet()
-                ?.takeIf { it.isNotEmpty() }
-                ?: setOf(HarmonyInterval.THIRD, HarmonyInterval.FIFTH)
-
-            LiveAudioFxState(
-                harmonyEnabled = prefs[Keys.LIVE_HARMONY_ENABLED] ?: false,
-                harmonyMode = prefs[Keys.LIVE_HARMONY_MODE]?.let { name ->
-                    HarmonyMode.entries.firstOrNull { it.name == name }
-                } ?: HarmonyMode.VOCAL_ONLY,
-                selectedIntervals = savedIntervals,
-                harmonyIntensity = (prefs[Keys.LIVE_HARMONY_INTENSITY] ?: 0.65f).coerceIn(0f, 1f),
-                harmonyVolume = (prefs[Keys.LIVE_HARMONY_VOLUME] ?: 0.72f).coerceIn(0f, 1.3f),
-                instrumentalHarmonyIntensity = (prefs[Keys.LIVE_INST_HARMONY_INTENSITY] ?: 0.42f).coerceIn(0f, 1f),
-                instrumentalHarmonyVolume = (prefs[Keys.LIVE_INST_HARMONY_VOLUME] ?: 0.48f).coerceIn(0f, 1.3f),
-                vocalSeparationQuality = prefs[Keys.LIVE_VOCAL_SEP_QUALITY]?.let { name ->
-                    VocalSeparationQuality.entries.firstOrNull { it.name == name }
-                } ?: VocalSeparationQuality.BALANCED,
-                processingQuality = prefs[Keys.LIVE_PROC_QUALITY]?.let { name ->
-                    ProcessingQuality.entries.firstOrNull { it.name == name }
-                } ?: ProcessingQuality.BALANCED,
-                latencyMode = prefs[Keys.LIVE_LATENCY_MODE]?.let { name ->
-                    AudioLatencyMode.entries.firstOrNull { it.name == name }
-                } ?: AudioLatencyMode.BALANCED,
-                outputVolume = (prefs[Keys.LIVE_OUTPUT_VOLUME] ?: 1.00f).coerceIn(0.2f, 1.5f)
-            )
-        }
-    }
-
-    suspend fun saveLiveFxState(state: LiveAudioFxState) {
-        runCatching {
-            context.velvetDataStore.edit { prefs ->
-                prefs[Keys.LIVE_HARMONY_ENABLED] = state.harmonyEnabled
-                prefs[Keys.LIVE_HARMONY_MODE] = state.harmonyMode.name
-                prefs[Keys.LIVE_INTERVALS] = state.selectedIntervals.map { it.name }.toSet()
-                prefs[Keys.LIVE_HARMONY_INTENSITY] = state.harmonyIntensity
-                prefs[Keys.LIVE_HARMONY_VOLUME] = state.harmonyVolume
-                prefs[Keys.LIVE_INST_HARMONY_INTENSITY] = state.instrumentalHarmonyIntensity
-                prefs[Keys.LIVE_INST_HARMONY_VOLUME] = state.instrumentalHarmonyVolume
-                prefs[Keys.LIVE_VOCAL_SEP_QUALITY] = state.vocalSeparationQuality.name
-                prefs[Keys.LIVE_PROC_QUALITY] = state.processingQuality.name
-                prefs[Keys.LIVE_LATENCY_MODE] = state.latencyMode.name
-                prefs[Keys.LIVE_OUTPUT_VOLUME] = state.outputVolume
             }
         }
     }

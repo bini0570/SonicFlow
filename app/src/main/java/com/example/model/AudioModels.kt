@@ -15,8 +15,49 @@ data class AudioTrack(
     val trackNumber: Int = 0,
     val folderPath: String = "",
     val folderName: String = "Music",
-    val genre: String = "Unknown"
-)
+    val genre: String = "Unknown",
+    val sizeBytes: Long = 0L,
+    val mimeType: String = "",
+    val bitrateKbps: Int = 0
+) {
+    val qualityBadge: String?
+        get() {
+            val mime = mimeType.lowercase()
+            val fmt = when {
+                mime.contains("flac") -> "FLAC"
+                mime.contains("wav") || mime.contains("x-wav") -> "WAV"
+                mime.contains("alac") -> "ALAC"
+                mime.contains("opus") -> "OPUS"
+                mime.contains("ogg") || mime.contains("vorbis") -> "OGG"
+                mime.contains("mp4") || mime.contains("m4a") || mime.contains("aac") -> "AAC"
+                mime.contains("mpeg") || mime.contains("mp3") -> "MP3"
+                else -> {
+                    val path = uriString.lowercase()
+                    when {
+                        path.endsWith(".flac") -> "FLAC"
+                        path.endsWith(".wav") -> "WAV"
+                        path.endsWith(".m4a") -> "AAC"
+                        path.endsWith(".opus") -> "OPUS"
+                        path.endsWith(".ogg") -> "OGG"
+                        path.endsWith(".mp3") -> "MP3"
+                        else -> null
+                    }
+                }
+            }
+            val effectiveBitrate = if (bitrateKbps > 0) {
+                bitrateKbps
+            } else if (sizeBytes > 0L && durationMs > 1000L) {
+                ((sizeBytes * 8L) / durationMs).toInt().takeIf { it in 32..3200 } ?: 0
+            } else 0
+
+            return when {
+                fmt == "FLAC" || fmt == "WAV" || fmt == "ALAC" -> fmt
+                fmt != null && effectiveBitrate in 32..512 -> "$fmt • ${effectiveBitrate}k"
+                fmt != null -> fmt
+                else -> null
+            }
+        }
+}
 
 data class AlbumGroup(
     val id: Long,
@@ -74,6 +115,7 @@ data class TrackLyrics(
 enum class LyricsLookupStatus {
     IDLE,
     FETCHING_ONLINE,
+    RETRYING_SLOW_NETWORK,
     LOADED,
     OFFLINE_UNAVAILABLE,
     NOT_FOUND,
@@ -87,6 +129,7 @@ data class LyricsUiState(
     val lyrics: TrackLyrics? = null,
     val isLoading: Boolean = false,
     val isOnline: Boolean = true,
+    val isLowBandwidth: Boolean = false,
     val status: LyricsLookupStatus = LyricsLookupStatus.IDLE,
     val sourceLabel: String? = null
 )
@@ -95,6 +138,7 @@ enum class LibrarySubTab(val label: String) {
     SONGS("Songs"),
     ALBUMS("Albums"),
     ARTISTS("Artists"),
+    PLAYLISTS("Playlists"),
     FOLDERS("Folders"),
     GENRES("Genres")
 }
