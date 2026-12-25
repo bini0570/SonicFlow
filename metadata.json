@@ -1,0 +1,6 @@
+{
+  "name": "SonicFlow",
+  "description": "Minimal, cinematic offline Android music player with Media3 playback, real-time Speed/Pitch/EQ/Reverb DSP, synced lyrics, and live FFT visualizers.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
