@@ -1,17 +1,19 @@
 package com.example.ui.mixer
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -19,23 +21,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.Hearing
-import androidx.compose.material.icons.rounded.Layers
-import androidx.compose.material.icons.rounded.Link
-import androidx.compose.material.icons.rounded.LinkOff
-import androidx.compose.material.icons.rounded.Radio
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material.icons.rounded.Speaker
-import androidx.compose.material.icons.rounded.Speed
-import androidx.compose.material.icons.rounded.SurroundSound
-import androidx.compose.material.icons.rounded.Whatshot
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -45,6 +40,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -53,33 +49,32 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.model.AudioEffectPreset
+import com.example.audio.PlaybackUiState
 import com.example.model.AudioEffectsState
 import com.example.model.DspTelemetry
 import com.example.model.EQ_BAND_LABELS
 import com.example.model.EqPreset
 import com.example.model.ReverbMode
+import com.example.model.VisualizerFrame
 import com.example.model.normalizeEqBands
+import com.example.model.speedToSemitones
+import com.example.ui.ArtworkBox
 import com.example.ui.CleanCard
 import com.example.ui.CleanSwitch
 import com.example.ui.EmeraldSlider
 import com.example.ui.FilterChipPill
 import com.example.ui.HeroGradientCard
-import com.example.ui.StatusBadgePill
-import com.example.ui.theme.BodyFont
-import com.example.ui.theme.DisplayFont
-import com.example.ui.theme.MonoFont
+import com.example.ui.tactilePress
 import com.example.ui.theme.SonicColors
 import java.util.Locale
 import kotlin.math.abs
@@ -87,458 +82,442 @@ import kotlin.math.abs
 @Composable
 fun MixerScreen(
     effectsState: AudioEffectsState,
-    telemetry: DspTelemetry,
-    bottomInsetPadding: Dp,
-    onRegisterTelemetry: () -> Unit,
-    onUnregisterTelemetry: () -> Unit,
-    onApplyPreset: (AudioEffectPreset) -> Unit,
-    onResetEffects: () -> Unit,
-    onSetEqEnabled: (Boolean) -> Unit,
-    onApplyEqPreset: (EqPreset) -> Unit,
-    onSetEqBand: (Int, Float) -> Unit,
-    onSetEqPreamp: (Float) -> Unit,
-    onSetSpeed: (Float) -> Unit,
-    onSetPitch: (Float) -> Unit,
-    onSetPitchLinked: (Boolean) -> Unit,
-    onToggleBass: () -> Unit,
-    onSetBass: (Float) -> Unit,
-    onToggleWidener: () -> Unit,
-    onSetWidth: (Float) -> Unit,
-    onToggleClarity: () -> Unit,
-    onSetClarity: (Float) -> Unit,
-    onToggleReverb: () -> Unit,
-    onSetReverbMode: (ReverbMode) -> Unit,
-    onSetReverb: (Float) -> Unit,
-    onToggleLofi: () -> Unit,
-    onSetLofi: (Float) -> Unit,
-    onToggleHardcore: () -> Unit,
-    onSetHardcore: (Float) -> Unit,
-    onSetHardcoreDrive: (Float) -> Unit,
-    onSetLimiter: (Boolean) -> Unit,
-    modifier: Modifier = Modifier
+    playbackState: PlaybackUiState,
+    visualizerFrame: VisualizerFrame,
+    dspTelemetry: DspTelemetry,
+    bottomContentPadding: Dp,
+    onSetVisualizerActive: (Boolean) -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onMasterEnabledChange: (Boolean) -> Unit,
+    onEqEnabledChange: (Boolean) -> Unit,
+    onSelectEqPreset: (EqPreset) -> Unit,
+    onEqBandChange: (Int, Float) -> Unit,
+    onEqPreampChange: (Float) -> Unit,
+    onBassEnabledChange: (Boolean) -> Unit,
+    onBassIntensityChange: (Float) -> Unit,
+    onReverbEnabledChange: (Boolean) -> Unit,
+    onReverbModeSelect: (ReverbMode) -> Unit,
+    onReverbIntensityChange: (Float) -> Unit,
+    onSlowedEnabledChange: (Boolean) -> Unit,
+    onSlowedSpeedChange: (Float) -> Unit
 ) {
-    val palette = SonicColors
-    val bands = remember(effectsState.eqBandsDb) { normalizeEqBands(effectsState.eqBandsDb) }
+    val colors = SonicColors.current
+    val masterAlpha = if (effectsState.masterEnabled) 1f else 0.56f
 
     DisposableEffect(Unit) {
-        onRegisterTelemetry()
-        onDispose { onUnregisterTelemetry() }
+        onSetVisualizerActive(true)
+        onDispose {
+            onSetVisualizerActive(false)
+        }
     }
 
     LazyColumn(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxSize()
-            .background(palette.bg),
+            .background(colors.bg),
         contentPadding = PaddingValues(
-            start = 16.dp,
-            end = 16.dp,
-            top = 12.dp,
-            bottom = bottomInsetPadding + 20.dp
+            start = 18.dp,
+            end = 18.dp,
+            top = 14.dp,
+            bottom = bottomContentPadding + 24.dp
         ),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Header
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column {
-                    Text(
-                        text = "Audio Effects",
-                        style = TextStyle(
-                            fontFamily = DisplayFont,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 24.sp,
-                            letterSpacing = (-0.5).sp
-                        ),
-                        color = palette.ink
-                    )
-                    Text(
-                        text = effectsState.activeSummaryTags().joinToString(" • "),
-                        style = TextStyle(fontFamily = BodyFont, fontSize = 12.sp),
-                        color = palette.inkSecondary,
-                        maxLines = 1
-                    )
-                }
-                IconButton(
-                    onClick = onResetEffects,
-                    modifier = Modifier.testTag("effects_reset_button")
-                ) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = "Reset effects", tint = palette.primary)
-                }
-            }
-        }
-
-        // Emerald Live DSP Telemetry Hero Card
-        item {
-            HeroGradientCard {
+        // 1. Main Controls: Master FX ON/OFF + Now Playing Track Bar + Waveform + Embedded Spectrum
+        item(key = "fx_main_controls") {
+            HeroGradientCard(contentPadding = PaddingValues(16.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "FX Studio",
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = Color.White
+                        )
+                        if (dspTelemetry.isClippingGuardActive) {
+                            Surface(
+                                shape = CircleShape,
+                                color = colors.warning.copy(alpha = 0.22f),
+                                border = BorderStroke(1.dp, colors.warning.copy(alpha = 0.55f))
+                            ) {
+                                Text(
+                                    text = "LIMITER",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.warning,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = if (effectsState.masterEnabled) "Master ON" else "Bypassed",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (effectsState.masterEnabled) colors.primaryBright else Color.White.copy(alpha = 0.6f)
+                        )
+                        CleanSwitch(
+                            checked = effectsState.masterEnabled,
+                            onCheckedChange = onMasterEnabledChange
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // Now Playing Track Bar inside FX Studio
+                val track = playbackState.currentTrack
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color.White.copy(alpha = 0.08f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ArtworkBox(
+                            artworkUri = track?.artworkUri,
+                            size = 42.dp,
+                            cornerRadius = 11.dp,
+                            isPlaying = playbackState.isPlaying,
+                            contentDescription = track?.title
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = track?.title ?: "No Track Playing",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = track?.artist ?: "Play a song to monitor live DSP",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color.White.copy(alpha = 0.68f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (track != null) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Surface(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .tactilePress(pressedScale = 0.90f, onClick = onTogglePlayPause),
+                                shape = CircleShape,
+                                color = colors.primaryBright
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = if (playbackState.isPlaying) {
+                                            Icons.Rounded.Pause
+                                        } else {
+                                            Icons.Rounded.PlayArrow
+                                        },
+                                        contentDescription = if (playbackState.isPlaying) "Pause" else "Play",
+                                        tint = Color(0xFF04140E),
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // Real-Time Waveform
+                Text(
+                    text = "Real-Time Waveform",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.64f)
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                FxWaveformView(
+                    waveform = visualizerFrame.waveform,
+                    accent = colors.primaryBright,
+                    isActive = playbackState.isPlaying,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // Embedded Audio Spectrum Analyzer (No fullscreen, stays compact inside FX Studio)
+                Text(
+                    text = "Audio Spectrum Analyzer",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.64f)
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                FxSpectrumAnalyzerView(
+                    spectrum = visualizerFrame.spectrum,
+                    peakHold = visualizerFrame.peakHold,
+                    accent = colors.primaryBright,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(64.dp)
+                )
+            }
+        }
+
+        // 2. Equalizer (8 profiles, 10 bands 32Hz..16kHz, Preamp)
+        item(key = "fx_equalizer") {
+            val bands = remember(effectsState.eqBandsDb) { normalizeEqBands(effectsState.eqBandsDb) }
+            CleanCard(modifier = Modifier.alpha(masterAlpha)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column {
                         Text(
-                            text = "OUTPUT LEVEL",
-                            style = TextStyle(fontFamily = MonoFont, fontWeight = FontWeight.SemiBold, fontSize = 10.sp, letterSpacing = 1.sp),
-                            color = Color.White.copy(alpha = 0.78f)
+                            text = "10-Band Equalizer",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = colors.ink
                         )
                         Text(
-                            text = if (telemetry.rmsDb <= -59f) "Silent" else String.format(Locale.US, "%.1f dB", telemetry.rmsDb),
-                            style = TextStyle(fontFamily = DisplayFont, fontWeight = FontWeight.Bold, fontSize = 26.sp),
-                            color = Color.White
+                            text = effectsState.eqPreset.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.primaryBright
                         )
                     }
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(
-                                if (telemetry.isClippingGuardActive) Color(0xFFFFD54F).copy(alpha = 0.25f)
-                                else Color.White.copy(alpha = 0.16f)
-                            )
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
-                    ) {
-                        Text(
-                            text = if (telemetry.gainReductionDb > 0.2f) {
-                                String.format(Locale.US, "GR -%.1f dB", telemetry.gainReductionDb)
-                            } else {
-                                "Clean Headroom"
-                            },
-                            style = TextStyle(fontFamily = MonoFont, fontWeight = FontWeight.SemiBold, fontSize = 11.sp),
-                            color = Color.White
-                        )
-                    }
-                }
-                Spacer(Modifier.height(14.dp))
-                HeroMeterBar(label = "L", db = telemetry.peakLeftDb)
-                Spacer(Modifier.height(8.dp))
-                HeroMeterBar(label = "R", db = telemetry.peakRightDb)
-            }
-        }
-
-        // Sound Presets Pill Strip
-        item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                AudioEffectPreset.entries.forEach { preset ->
-                    FilterChipPill(
-                        label = preset.label,
-                        selected = effectsState.activePreset == preset,
-                        onClick = { onApplyPreset(preset) },
-                        modifier = Modifier.testTag("effect_preset_${preset.name.lowercase()}")
+                    CleanSwitch(
+                        checked = effectsState.eqEnabled,
+                        onCheckedChange = onEqEnabledChange
                     )
                 }
-            }
-        }
 
-        // 10-Band Graphic Equalizer Card (with Finora-style smooth area curve!)
-        item {
-            CleanCard(cornerRadius = 22.dp) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(palette.surfaceSoft),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = palette.primary, modifier = Modifier.size(20.dp))
-                            }
-                            Column {
-                                Text(
-                                    text = "10-Band Equalizer",
-                                    style = TextStyle(fontFamily = DisplayFont, fontWeight = FontWeight.Bold, fontSize = 16.sp),
-                                    color = palette.ink
-                                )
-                                Text(
-                                    text = "${effectsState.eqPreset.label} • Preamp ${String.format(Locale.US, "%+.1f", effectsState.eqPreampDb)} dB",
-                                    style = TextStyle(fontFamily = BodyFont, fontSize = 12.sp),
-                                    color = palette.inkSecondary
-                                )
-                            }
-                        }
-                        CleanSwitch(
-                            checked = effectsState.eqEnabled,
-                            onCheckedChange = onSetEqEnabled,
-                            modifier = Modifier.testTag("eq_toggle_switch")
-                        )
-                    }
+                Spacer(modifier = Modifier.height(12.dp))
 
-                    // EQ Curve Area Preview (styled like Finora's investment curve)
-                    Canvas(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(74.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(palette.bg)
-                            .padding(horizontal = 8.dp, vertical = 10.dp)
-                    ) {
-                        val midY = size.height / 2f
-                        drawLine(
-                            color = palette.lineStrong,
-                            start = Offset(0f, midY),
-                            end = Offset(size.width, midY),
-                            strokeWidth = 1.dp.toPx()
-                        )
-                        val stepX = size.width / (bands.size - 1).coerceAtLeast(1)
-                        val points = bands.mapIndexed { idx, db ->
-                            val norm = ((db + 12f) / 24f).coerceIn(0f, 1f)
-                            Offset(idx * stepX, size.height * (1f - norm))
-                        }
-                        val linePath = Path().apply {
-                            moveTo(points.first().x, points.first().y)
-                            for (i in 1 until points.size) {
-                                val prev = points[i - 1]
-                                val cur = points[i]
-                                val cx = (prev.x + cur.x) / 2f
-                                cubicTo(cx, prev.y, cx, cur.y, cur.x, cur.y)
-                            }
-                        }
-                        val fillPath = Path().apply {
-                            addPath(linePath)
-                            lineTo(points.last().x, size.height)
-                            lineTo(points.first().x, size.height)
-                            close()
-                        }
-                        val curveColor = if (effectsState.eqEnabled) palette.primary else palette.inkMuted
-                        drawPath(
-                            path = fillPath,
-                            brush = Brush.verticalGradient(
-                                listOf(curveColor.copy(alpha = 0.25f), curveColor.copy(alpha = 0.02f))
-                            )
-                        )
-                        drawPath(
-                            path = linePath,
-                            color = curveColor,
-                            style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round)
-                        )
-                    }
-
-                    // 10 Vertical Rounded Faders
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        bands.forEachIndexed { idx, db ->
-                            VerticalEqFader(
-                                label = EQ_BAND_LABELS[idx],
-                                valueDb = db,
-                                active = effectsState.eqEnabled,
-                                onChange = { onSetEqBand(idx, it) },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-
-                    // EQ Preset Chips
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        EqPreset.entries.filter { it != EqPreset.CUSTOM }.forEach { p ->
-                            FilterChipPill(
-                                label = p.label,
-                                selected = effectsState.eqEnabled && effectsState.eqPreset == p,
-                                onClick = { onApplyEqPreset(p) }
-                            )
-                        }
-                    }
-
-                    // Preamp Slider
-                    Column {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("Preamp Gain", style = TextStyle(fontFamily = BodyFont, fontWeight = FontWeight.Medium, fontSize = 12.sp), color = palette.inkSecondary)
-                            Text(
-                                String.format(Locale.US, "%+.1f dB", effectsState.eqPreampDb),
-                                style = TextStyle(fontFamily = MonoFont, fontWeight = FontWeight.SemiBold, fontSize = 12.sp),
-                                color = palette.primary
-                            )
-                        }
-                        EmeraldSlider(
-                            value = effectsState.eqPreampDb,
-                            onValueChange = onSetEqPreamp,
-                            valueRange = -6f..6f,
-                            bipolar = true
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(EqPreset.entries, key = { it.name }) { preset ->
+                        FilterChipPill(
+                            label = preset.label,
+                            selected = effectsState.eqPreset == preset,
+                            onClick = { onSelectEqPreset(preset) }
                         )
                     }
                 }
-            }
-        }
 
-        // Speed & Pitch Card
-        item {
-            CleanCard(cornerRadius = 22.dp) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(palette.chipIndigoBg),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Rounded.Speed, contentDescription = null, tint = palette.chipIndigo, modifier = Modifier.size(20.dp))
-                            }
-                            Text("Speed & Pitch", style = TextStyle(fontFamily = DisplayFont, fontWeight = FontWeight.Bold, fontSize = 16.sp), color = palette.ink)
-                        }
-                        IconButton(onClick = { onSetPitchLinked(!effectsState.pitchLinkedToSpeed) }) {
-                            Icon(
-                                imageVector = if (effectsState.pitchLinkedToSpeed) Icons.Rounded.Link else Icons.Rounded.LinkOff,
-                                contentDescription = "Link pitch to speed",
-                                tint = if (effectsState.pitchLinkedToSpeed) palette.primary else palette.inkMuted
-                            )
-                        }
-                    }
+                Spacer(modifier = Modifier.height(16.dp))
 
-                    SliderValueHeader("Speed", String.format(Locale.US, "%.2fx", effectsState.speed))
-                    EmeraldSlider(value = effectsState.speed, onValueChange = onSetSpeed, valueRange = 0.50f..1.50f)
+                TenBandEqualizerBank(
+                    bandsDb = bands,
+                    enabled = effectsState.masterEnabled && effectsState.eqEnabled,
+                    onBandChange = onEqBandChange
+                )
 
-                    SliderValueHeader("Pitch", String.format(Locale.US, "%.2fx", effectsState.pitch))
-                    EmeraldSlider(value = effectsState.pitch, onValueChange = onSetPitch, valueRange = 0.50f..1.50f)
-                }
-            }
-        }
+                Spacer(modifier = Modifier.height(14.dp))
 
-        // Spatial & Tone Modules
-        item {
-            EffectModuleCard(
-                icon = Icons.Rounded.Speaker,
-                iconTint = palette.chipCoral,
-                wellColor = palette.chipCoralBg,
-                title = "Bass Boost",
-                valueLabel = "${(effectsState.bassIntensity * 100).toInt()}%",
-                enabled = effectsState.bassBoostEnabled,
-                onToggle = { onToggleBass() }
-            ) {
-                EmeraldSlider(value = effectsState.bassIntensity, onValueChange = onSetBass, valueRange = 0f..1f)
-            }
-        }
-
-        item {
-            EffectModuleCard(
-                icon = Icons.Rounded.SurroundSound,
-                iconTint = palette.chipTeal,
-                wellColor = palette.chipTealBg,
-                title = "Stereo Width",
-                valueLabel = "${(effectsState.stereoWidth * 100).toInt()}%",
-                enabled = effectsState.stereoWidenerEnabled,
-                onToggle = { onToggleWidener() }
-            ) {
-                EmeraldSlider(value = effectsState.stereoWidth, onValueChange = onSetWidth, valueRange = 0f..2f)
-            }
-        }
-
-        item {
-            EffectModuleCard(
-                icon = Icons.Rounded.Hearing,
-                iconTint = palette.chipAmber,
-                wellColor = palette.chipAmberBg,
-                title = "Vocal Clarity",
-                valueLabel = "${(effectsState.clarityIntensity * 100).toInt()}%",
-                enabled = effectsState.clarityEnabled,
-                onToggle = { onToggleClarity() }
-            ) {
-                EmeraldSlider(value = effectsState.clarityIntensity, onValueChange = onSetClarity, valueRange = 0f..1f)
-            }
-        }
-
-        item {
-            EffectModuleCard(
-                icon = Icons.Rounded.Layers,
-                iconTint = palette.chipViolet,
-                wellColor = palette.chipVioletBg,
-                title = "Reverb",
-                valueLabel = "${effectsState.reverbMode.label} ${(effectsState.reverbIntensity * 100).toInt()}%",
-                enabled = effectsState.reverbEnabled,
-                onToggle = { onToggleReverb() }
-            ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Preamp",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = colors.inkSecondary
+                    )
+                    Text(
+                        text = String.format(Locale.US, "%+.1f dB", effectsState.eqPreampDb),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = colors.primaryBright
+                    )
+                }
+                EmeraldSlider(
+                    value = effectsState.eqPreampDb,
+                    onValueChange = onEqPreampChange,
+                    valueRange = -6f..6f,
+                    enabled = effectsState.masterEnabled
+                )
+            }
+        }
+
+        // 3. Bass Boost (1 intensity slider)
+        item(key = "fx_bass_boost") {
+            CleanCard(modifier = Modifier.alpha(masterAlpha)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text(
+                            text = "Bass Boost",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = colors.ink
+                        )
+                        Text(
+                            text = "${(effectsState.bassIntensity * 100).toInt()}% low-end gain",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.primaryBright
+                        )
+                    }
+                    CleanSwitch(
+                        checked = effectsState.bassBoostEnabled,
+                        onCheckedChange = onBassEnabledChange
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                EmeraldSlider(
+                    value = effectsState.bassIntensity,
+                    onValueChange = onBassIntensityChange,
+                    valueRange = 0f..1f,
+                    enabled = effectsState.masterEnabled
+                )
+            }
+        }
+
+        // 4. Reverb (4 styles: Room, Hall, Ambient, Deep Space + 1 intensity slider)
+        item(key = "fx_reverb") {
+            CleanCard(modifier = Modifier.alpha(masterAlpha)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text(
+                            text = "Reverb",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = colors.ink
+                        )
+                        Text(
+                            text = "${effectsState.reverbMode.label} • ${(effectsState.reverbIntensity * 100).toInt()}%",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.primaryBright
+                        )
+                    }
+                    CleanSwitch(
+                        checked = effectsState.reverbEnabled,
+                        onCheckedChange = onReverbEnabledChange
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     ReverbMode.entries.forEach { mode ->
-                        FilterChipPill(
-                            label = mode.label,
-                            selected = effectsState.reverbEnabled && effectsState.reverbMode == mode,
-                            onClick = { onSetReverbMode(mode) }
-                        )
+                        val selected = effectsState.reverbMode == mode
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .tactilePress(onClick = { onReverbModeSelect(mode) }),
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (selected) colors.primary else colors.surfaceMuted,
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (selected) colors.primaryBright.copy(alpha = 0.5f) else colors.line
+                            )
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(vertical = 9.dp, horizontal = 4.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = mode.label,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                    ),
+                                    color = if (selected) colors.onPrimary else colors.inkSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
                     }
                 }
-                EmeraldSlider(value = effectsState.reverbIntensity, onValueChange = onSetReverb, valueRange = 0f..1f)
+
+                Spacer(modifier = Modifier.height(8.dp))
+                EmeraldSlider(
+                    value = effectsState.reverbIntensity,
+                    onValueChange = onReverbIntensityChange,
+                    valueRange = 0f..1f,
+                    enabled = effectsState.masterEnabled
+                )
             }
         }
 
-        item {
-            EffectModuleCard(
-                icon = Icons.Rounded.Radio,
-                iconTint = palette.chipAmber,
-                wellColor = palette.chipAmberBg,
-                title = "Lo-Fi Tape",
-                valueLabel = "${(effectsState.lofiIntensity * 100).toInt()}%",
-                enabled = effectsState.lofiEnabled,
-                onToggle = { onToggleLofi() }
-            ) {
-                EmeraldSlider(value = effectsState.lofiIntensity, onValueChange = onSetLofi, valueRange = 0f..1f)
-            }
-        }
-
-        item {
-            EffectModuleCard(
-                icon = Icons.Rounded.Whatshot,
-                iconTint = palette.chipRose,
-                wellColor = palette.chipRoseBg,
-                title = "Hardcore Drive",
-                valueLabel = "${(effectsState.hardcoreIntensity * 100).toInt()}%",
-                enabled = effectsState.hardcoreEnabled,
-                onToggle = { onToggleHardcore() }
-            ) {
-                SliderValueHeader("Intensity", "${(effectsState.hardcoreIntensity * 100).toInt()}%")
-                EmeraldSlider(value = effectsState.hardcoreIntensity, onValueChange = onSetHardcore, valueRange = 0f..1f)
-                SliderValueHeader("Saturation Drive", "${(effectsState.hardcoreDrive * 100).toInt()}%")
-                EmeraldSlider(value = effectsState.hardcoreDrive, onValueChange = onSetHardcoreDrive, valueRange = 0f..1f)
-            }
-        }
-
-        // Safety Limiter Toggle Card
-        item {
-            CleanCard(cornerRadius = 20.dp) {
+        // 5. Slowed (1 speed slider 0.50x-1.00x, pitch automatically lowers)
+        item(key = "fx_slowed") {
+            val spd = effectsState.speed.coerceIn(0.50f, 1.00f)
+            val semitones = speedToSemitones(spd)
+            CleanCard(modifier = Modifier.alpha(masterAlpha)) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text(
+                            text = "Slowed",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = colors.ink
+                        )
+                        val pitchLabel = if (abs(semitones) < 0.05f) {
+                            "Normal pitch"
+                        } else {
+                            String.format(Locale.US, "%+.1f st linked", semitones)
+                        }
+                        Text(
+                            text = String.format(Locale.US, "%.2fx • %s", spd, pitchLabel),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.primaryBright
+                        )
+                    }
+                    CleanSwitch(
+                        checked = effectsState.slowedEnabled,
+                        onCheckedChange = onSlowedEnabledChange
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+                EmeraldSlider(
+                    value = spd,
+                    onValueChange = onSlowedSpeedChange,
+                    valueRange = 0.50f..1.00f,
+                    enabled = effectsState.masterEnabled
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.weight(1f)) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(palette.surfaceSoft),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Rounded.Shield, contentDescription = null, tint = palette.primary, modifier = Modifier.size(20.dp))
-                        }
-                        Text("Master Limiter", style = TextStyle(fontFamily = DisplayFont, fontWeight = FontWeight.Bold, fontSize = 15.sp), color = palette.ink)
-                    }
-                    CleanSwitch(checked = effectsState.limiterEnabled, onCheckedChange = onSetLimiter)
+                    Text(
+                        text = "0.50x",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.inkMuted
+                    )
+                    Text(
+                        text = "0.75x",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.inkMuted
+                    )
+                    Text(
+                        text = "1.00x",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.inkMuted
+                    )
                 }
             }
         }
@@ -546,164 +525,240 @@ fun MixerScreen(
 }
 
 @Composable
-private fun HeroMeterBar(label: String, db: Float) {
-    val fraction = ((db + 60f) / 60f).coerceIn(0f, 1f)
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+private fun FxWaveformView(
+    waveform: FloatArray,
+    accent: Color,
+    isActive: Boolean,
+    modifier: Modifier = Modifier
+) {
+    Canvas(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color.Black.copy(alpha = 0.28f))
+            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
+            .padding(horizontal = 8.dp, vertical = 6.dp)
     ) {
-        Text(
-            text = label,
-            style = TextStyle(fontFamily = MonoFont, fontWeight = FontWeight.Bold, fontSize = 11.sp),
-            color = Color.White.copy(alpha = 0.85f),
-            modifier = Modifier.width(14.dp)
+        val midY = size.height / 2f
+        drawLine(
+            color = Color.White.copy(alpha = 0.12f),
+            start = Offset(0f, midY),
+            end = Offset(size.width, midY),
+            strokeWidth = 1.dp.toPx()
         )
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .height(8.dp)
-                .clip(RoundedCornerShape(999.dp))
-                .background(Color.White.copy(alpha = 0.2f))
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(fraction)
-                    .height(8.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(if (fraction > 0.9f) Color(0xFFFFD54F) else Color.White)
-            )
+        if (waveform.isEmpty()) return@Canvas
+        val stepX = size.width / (waveform.size - 1).coerceAtLeast(1)
+        val path = Path()
+        for (i in waveform.indices) {
+            val sample = waveform[i].coerceIn(-1f, 1f)
+            val x = i * stepX
+            val y = midY - sample * (size.height * 0.44f)
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
         }
-        Text(
-            text = if (db <= -59f) "--" else "${db.toInt()}",
-            style = TextStyle(fontFamily = MonoFont, fontWeight = FontWeight.Medium, fontSize = 10.sp),
-            color = Color.White.copy(alpha = 0.85f),
-            modifier = Modifier.width(24.dp),
-            textAlign = TextAlign.End
+        drawPath(
+            path = path,
+            color = if (isActive) accent else accent.copy(alpha = 0.45f),
+            style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
         )
+    }
+}
+
+@Composable
+private fun FxSpectrumAnalyzerView(
+    spectrum: FloatArray,
+    peakHold: FloatArray,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color.Black.copy(alpha = 0.28f))
+            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
+            .padding(horizontal = 8.dp, vertical = 8.dp)
+    ) {
+        val count = spectrum.size.coerceAtMost(32)
+        if (count <= 0) return@Canvas
+        val slot = size.width / count
+        val barWidth = (slot * 0.64f).coerceAtLeast(2f)
+        val xOffset = (slot - barWidth) / 2f
+        val brush = Brush.verticalGradient(
+            colors = listOf(accent, accent.copy(alpha = 0.35f))
+        )
+        for (i in 0 until count) {
+            val amp = spectrum[i].coerceIn(0f, 1f)
+            val barH = (size.height * amp).coerceAtLeast(2.dp.toPx())
+            val x = i * slot + xOffset
+            drawRoundRect(
+                brush = brush,
+                topLeft = Offset(x, size.height - barH),
+                size = Size(barWidth, barH),
+                cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
+            )
+            if (i < peakHold.size) {
+                val peak = peakHold[i].coerceIn(0f, 1f)
+                val peakY = (size.height - size.height * peak).coerceIn(0f, size.height - 2.dp.toPx())
+                drawRect(
+                    color = Color.White.copy(alpha = 0.78f),
+                    topLeft = Offset(x, peakY),
+                    size = Size(barWidth, 1.5.dp.toPx())
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TenBandEqualizerBank(
+    bandsDb: List<Float>,
+    enabled: Boolean,
+    onBandChange: (Int, Float) -> Unit
+) {
+    val colors = SonicColors.current
+    Column {
+        // Response curve preview bar
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(34.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(colors.surfaceMuted)
+                .border(1.dp, colors.line, RoundedCornerShape(10.dp))
+                .padding(horizontal = 12.dp, vertical = 6.dp)
+        ) {
+            val midY = size.height / 2f
+            drawLine(
+                color = colors.lineStrong,
+                start = Offset(0f, midY),
+                end = Offset(size.width, midY),
+                strokeWidth = 1.dp.toPx()
+            )
+            if (bandsDb.size >= 2) {
+                val path = Path()
+                val step = size.width / (bandsDb.size - 1)
+                bandsDb.forEachIndexed { idx, db ->
+                    val x = idx * step
+                    val y = midY - (db.coerceIn(-12f, 12f) / 12f) * (size.height * 0.44f)
+                    if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                }
+                drawPath(
+                    path = path,
+                    color = if (enabled) colors.primaryBright else colors.inkMuted,
+                    style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(168.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            bandsDb.forEachIndexed { index, db ->
+                VerticalEqFader(
+                    label = EQ_BAND_LABELS.getOrElse(index) { "" },
+                    gainDb = db,
+                    enabled = true,
+                    activeTint = if (enabled) colors.primaryBright else colors.inkSecondary,
+                    onGainChange = { newDb -> onBandChange(index, newDb) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                )
+            }
+        }
     }
 }
 
 @Composable
 private fun VerticalEqFader(
     label: String,
-    valueDb: Float,
-    active: Boolean,
-    onChange: (Float) -> Unit,
+    gainDb: Float,
+    enabled: Boolean,
+    activeTint: Color,
+    onGainChange: (Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val palette = SonicColors
-    var heightPx by remember { mutableFloatStateOf(1f) }
-    val frac = ((valueDb + 12f) / 24f).coerceIn(0f, 1f)
+    val colors = SonicColors.current
+    var trackHeightPx by remember { mutableFloatStateOf(1f) }
+    val normalized = ((gainDb.coerceIn(-12f, 12f) + 12f) / 24f).coerceIn(0f, 1f)
 
     Column(
         modifier = modifier,
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Box(
+        Text(
+            text = if (abs(gainDb) < 0.05f) "0" else String.format(Locale.US, "%+.0f", gainDb),
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+            color = if (abs(gainDb) >= 0.5f) activeTint else colors.inkMuted,
+            maxLines = 1
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        BoxWithConstraints(
             modifier = Modifier
-                .width(28.dp)
-                .height(118.dp)
-                .onSizeChanged { heightPx = it.height.toFloat().coerceAtLeast(1f) }
-                .pointerInput(Unit) {
+                .weight(1f)
+                .fillMaxWidth()
+                .onSizeChanged { size ->
+                    trackHeightPx = size.height.toFloat().coerceAtLeast(1f)
+                }
+                .pointerInput(enabled) {
                     detectTapGestures { offset ->
-                        val nextFrac = (1f - offset.y / heightPx).coerceIn(0f, 1f)
-                        val db = nextFrac * 24f - 12f
-                        onChange(if (abs(db) < 0.6f) 0f else db)
+                        val frac = 1f - (offset.y / trackHeightPx).coerceIn(0f, 1f)
+                        onGainChange((-12f + frac * 24f).coerceIn(-12f, 12f))
                     }
                 }
-                .pointerInput(Unit) {
+                .pointerInput(enabled) {
                     detectVerticalDragGestures { change, _ ->
                         change.consume()
-                        val nextFrac = (1f - change.position.y / heightPx).coerceIn(0f, 1f)
-                        val db = nextFrac * 24f - 12f
-                        onChange(if (abs(db) < 0.6f) 0f else db)
+                        val frac = 1f - (change.position.y / trackHeightPx).coerceIn(0f, 1f)
+                        onGainChange((-12f + frac * 24f).coerceIn(-12f, 12f))
                     }
                 },
             contentAlignment = Alignment.Center
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
-                val trackW = 6.dp.toPx()
-                val x = (size.width - trackW) / 2f
+                val cx = size.width / 2f
+                val trackW = 4.dp.toPx()
                 drawRoundRect(
-                    color = palette.surfaceMuted,
-                    topLeft = Offset(x, 0f),
-                    size = Size(trackW, size.height),
+                    color = colors.surfaceMuted,
+                    topLeft = Offset(cx - trackW / 2f, 4.dp.toPx()),
+                    size = Size(trackW, (size.height - 8.dp.toPx()).coerceAtLeast(1f)),
                     cornerRadius = CornerRadius(trackW / 2f, trackW / 2f)
                 )
-                val fillH = (size.height * frac).coerceAtLeast(trackW)
-                val color = if (active) palette.primary else palette.inkMuted.copy(alpha = 0.55f)
+                val usableH = (size.height - 16.dp.toPx()).coerceAtLeast(1f)
+                val topPad = 8.dp.toPx()
+                val midY = topPad + usableH * 0.5f
+                val thumbY = topPad + usableH * (1f - normalized)
+
+                val fillTop = minOf(midY, thumbY)
+                val fillBottom = maxOf(midY, thumbY)
                 drawRoundRect(
-                    color = color,
-                    topLeft = Offset(x, size.height - fillH),
-                    size = Size(trackW, fillH),
+                    color = activeTint.copy(alpha = 0.72f),
+                    topLeft = Offset(cx - trackW / 2f, fillTop),
+                    size = Size(trackW, (fillBottom - fillTop).coerceAtLeast(2f)),
                     cornerRadius = CornerRadius(trackW / 2f, trackW / 2f)
                 )
-                val thumbY = (size.height * (1f - frac)).coerceIn(7.dp.toPx(), size.height - 7.dp.toPx())
-                drawCircle(color = Color.White, radius = 7.dp.toPx(), center = Offset(size.width / 2f, thumbY))
-                drawCircle(color = color, radius = 5.5.dp.toPx(), center = Offset(size.width / 2f, thumbY))
+
+                drawCircle(
+                    color = colors.surface,
+                    radius = 7.dp.toPx(),
+                    center = Offset(cx, thumbY)
+                )
+                drawCircle(
+                    color = activeTint,
+                    radius = 5.dp.toPx(),
+                    center = Offset(cx, thumbY)
+                )
             }
         }
+        Spacer(modifier = Modifier.height(4.dp))
         Text(
             text = label,
-            style = TextStyle(fontFamily = MonoFont, fontWeight = FontWeight.Medium, fontSize = 9.sp),
-            color = palette.inkMuted,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+            color = colors.inkMuted,
             maxLines = 1
         )
-    }
-}
-
-@Composable
-private fun SliderValueHeader(label: String, value: String) {
-    val palette = SonicColors
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(label, style = TextStyle(fontFamily = BodyFont, fontWeight = FontWeight.Medium, fontSize = 12.sp), color = palette.inkSecondary)
-        Text(value, style = TextStyle(fontFamily = MonoFont, fontWeight = FontWeight.SemiBold, fontSize = 12.sp), color = palette.primary)
-    }
-}
-
-@Composable
-private fun EffectModuleCard(
-    icon: ImageVector,
-    iconTint: Color,
-    wellColor: Color,
-    title: String,
-    valueLabel: String,
-    enabled: Boolean,
-    onToggle: () -> Unit,
-    content: @Composable () -> Unit
-) {
-    val palette = SonicColors
-    CleanCard(cornerRadius = 20.dp) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(wellColor),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(20.dp))
-                    }
-                    Column {
-                        Text(title, style = TextStyle(fontFamily = DisplayFont, fontWeight = FontWeight.Bold, fontSize = 15.sp), color = palette.ink)
-                        StatusBadgePill(
-                            text = if (enabled) valueLabel else "Off",
-                            bg = if (enabled) palette.primarySoft else palette.surfaceMuted,
-                            fg = if (enabled) palette.primary else palette.inkMuted
-                        )
-                    }
-                }
-                CleanSwitch(checked = enabled, onCheckedChange = { onToggle() })
-            }
-            content()
-        }
     }
 }

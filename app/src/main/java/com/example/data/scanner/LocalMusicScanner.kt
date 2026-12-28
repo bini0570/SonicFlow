@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import com.example.model.AudioTrack
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -56,10 +57,14 @@ class LocalMusicScanner(private val context: Context) {
             "${MediaStore.Audio.Media.IS_RINGTONE} = 0 AND " +
             "${MediaStore.Audio.Media.IS_ALARM} = 0 AND " +
             "${MediaStore.Audio.Media.IS_NOTIFICATION} = 0))"
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            "$base AND ${MediaStore.MediaColumns.IS_PENDING} = 0"
-        } else {
-            base
+        return when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> {
+                "$base AND ${MediaStore.MediaColumns.IS_PENDING} = 0 AND ${MediaStore.MediaColumns.IS_TRASHED} = 0"
+            }
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> {
+                "$base AND ${MediaStore.MediaColumns.IS_PENDING} = 0"
+            }
+            else -> base
         }
     }
 
@@ -71,7 +76,7 @@ class LocalMusicScanner(private val context: Context) {
         val collection = musicCollectionUri()
         val albumArtBaseUri = Uri.parse("content://media/external/audio/albumart")
 
-        runCatching {
+        try {
             context.contentResolver.query(
                 collection,
                 projection,
@@ -81,6 +86,12 @@ class LocalMusicScanner(private val context: Context) {
             )?.use { cursor ->
                 parseTracksFromCursor(cursor, albumArtBaseUri, tracks)
             }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: SecurityException) {
+            // Permission revoked mid-scan
+        } catch (_: Throwable) {
+            // Guard against OEM MediaStore quirks
         }
         tracks
     }
@@ -122,14 +133,15 @@ class LocalMusicScanner(private val context: Context) {
         val baseUri = musicCollectionUri()
 
         while (cursor.moveToNext()) {
-            val sizeBytes = if (sizeCol >= 0 && !cursor.isNull(sizeCol)) {
-                cursor.getLong(sizeCol).coerceAtLeast(0L)
-            } else 0L
-            if (sizeBytes == 0L) continue
+            try {
+                val sizeBytes = if (sizeCol >= 0 && !cursor.isNull(sizeCol)) {
+                    cursor.getLong(sizeCol).coerceAtLeast(0L)
+                } else 0L
+                if (sizeBytes <= 0L) continue
 
-            val durationMs = if (durationCol >= 0 && !cursor.isNull(durationCol)) {
-                cursor.getLong(durationCol).coerceAtLeast(0L)
-            } else 0L
+                val durationMs = if (durationCol >= 0 && !cursor.isNull(durationCol)) {
+                    cursor.getLong(durationCol).coerceAtLeast(0L)
+                } else 0L
 
             val isMusic = if (isMusicCol >= 0 && !cursor.isNull(isMusicCol)) cursor.getInt(isMusicCol) != 0 else true
             val isSystemSound = (isRingtoneCol >= 0 && cursor.getInt(isRingtoneCol) != 0) ||
@@ -168,40 +180,48 @@ class LocalMusicScanner(private val context: Context) {
             val dateAdded = if (dateAddedCol >= 0 && !cursor.isNull(dateAddedCol)) cursor.getLong(dateAddedCol) else 0L
             val trackNum = if (trackCol >= 0 && !cursor.isNull(trackCol)) cursor.getInt(trackCol) else 0
 
-            val rawDataPath = if (dataCol >= 0 && !cursor.isNull(dataCol)) cursor.getString(dataCol) else null
-            val rawRelPath = if (relPathCol >= 0 && !cursor.isNull(relPathCol)) cursor.getString(relPathCol) else null
-            val (folderPath, folderName) = resolveFolder(rawDataPath, rawRelPath)
+                val rawDataPath = if (dataCol >= 0 && !cursor.isNull(dataCol)) cursor.getString(dataCol) else null
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && !rawDataPath.isNullOrBlank()) {
+                    if (!File(rawDataPath).exists()) continue
+                }
+                val rawRelPath = if (relPathCol >= 0 && !cursor.isNull(relPathCol)) cursor.getString(relPathCol) else null
+                val (folderPath, folderName) = resolveFolder(rawDataPath, rawRelPath)
 
-            val rawGenre = if (genreCol >= 0 && !cursor.isNull(genreCol)) cursor.getString(genreCol) else null
-            val genre = if (rawGenre.isNullOrBlank() || rawGenre == "<unknown>") {
-                "Unknown"
-            } else rawGenre.trim()
+                val rawGenre = if (genreCol >= 0 && !cursor.isNull(genreCol)) cursor.getString(genreCol) else null
+                val genre = if (rawGenre.isNullOrBlank() || rawGenre == "<unknown>") {
+                    "Unknown"
+                } else rawGenre.trim()
 
-            val contentUri = ContentUris.withAppendedId(baseUri, id)
-            val artworkUri = if (albumId > 0L) {
-                ContentUris.withAppendedId(albumArtBaseUri, albumId).toString()
-            } else null
+                val contentUri = ContentUris.withAppendedId(baseUri, id)
+                val artworkUri = if (albumId > 0L) {
+                    ContentUris.withAppendedId(albumArtBaseUri, albumId).toString()
+                } else null
 
-            out.add(
-                AudioTrack(
-                    id = id,
-                    title = title,
-                    artist = artist,
-                    album = album,
-                    albumId = albumId,
-                    durationMs = durationMs,
-                    uriString = contentUri.toString(),
-                    artworkUriString = artworkUri,
-                    dateAddedSec = dateAdded,
-                    trackNumber = trackNum,
-                    folderPath = folderPath,
-                    folderName = folderName,
-                    genre = genre,
-                    sizeBytes = sizeBytes,
-                    mimeType = mimeType,
-                    bitrateKbps = bitrateKbps
+                out.add(
+                    AudioTrack(
+                        id = id,
+                        title = title,
+                        artist = artist,
+                        album = album,
+                        albumId = albumId,
+                        durationMs = durationMs,
+                        uriString = contentUri.toString(),
+                        artworkUriString = artworkUri,
+                        dateAddedSec = dateAdded,
+                        trackNumber = trackNum,
+                        folderPath = folderPath,
+                        folderName = folderName,
+                        genre = genre,
+                        sizeBytes = sizeBytes,
+                        mimeType = mimeType,
+                        bitrateKbps = bitrateKbps
+                    )
                 )
-            )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // Skip malformed MediaStore row cleanly
+            }
         }
     }
 

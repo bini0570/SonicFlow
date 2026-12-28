@@ -14,6 +14,8 @@ import com.example.data.local.MusicRepository
 import com.example.data.local.PreferencesRepository
 import com.example.data.scanner.LocalMusicScanner
 import com.example.model.AudioEffectsState
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -23,7 +25,8 @@ import kotlinx.coroutines.launch
 
 class VelvetWaveApplication : Application(), ImageLoaderFactory {
 
-    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val exceptionHandler = CoroutineExceptionHandler { _, _ -> }
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler)
 
     val dspProcessor: VelvetDspAudioProcessor by lazy { VelvetDspAudioProcessor() }
     val visualizerAnalyzer: AudioVisualizerAnalyzer by lazy { AudioVisualizerAnalyzer(dspProcessor) }
@@ -37,7 +40,8 @@ class VelvetWaveApplication : Application(), ImageLoaderFactory {
         PlaybackController(
             context = this,
             dspProcessor = dspProcessor,
-            musicRepository = musicRepository
+            musicRepository = musicRepository,
+            preferencesRepository = preferencesRepository
         )
     }
 
@@ -66,10 +70,13 @@ class VelvetWaveApplication : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         appScope.launch {
-            runCatching {
+            try {
                 val savedEffects = preferencesRepository.effectsState.first()
                 currentEffectsState.value = savedEffects
                 dspProcessor.updateEffectsState(savedEffects)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
             }
         }
     }

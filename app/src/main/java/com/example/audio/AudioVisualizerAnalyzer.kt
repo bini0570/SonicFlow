@@ -70,12 +70,13 @@ class AudioVisualizerAnalyzer(
     }
 
     private fun ensureBandTables(sampleRate: Float) {
+        if (!sampleRate.isFinite() || sampleRate <= 0f) return
         if (sampleRate == cachedSampleRate) return
         cachedSampleRate = sampleRate
         val nyquist = sampleRate * 0.5f
         val maxBin = fftSize / 2 - 1
         val minFreq = 32f
-        val maxFreq = 14000f.coerceAtMost(nyquist * 0.9f)
+        val maxFreq = 14000f.coerceAtMost(nyquist * 0.9f).coerceAtLeast(minFreq * 1.5f)
         val logRatio = ln((maxFreq / minFreq).toDouble())
 
         for (b in 0 until bandCount) {
@@ -90,7 +91,8 @@ class AudioVisualizerAnalyzer(
         }
     }
 
-    fun sampleFrame(isPlaying: Boolean, sensitivity: Float): VisualizerFrame {
+    fun sampleFrame(isPlaying: Boolean, sensitivity: Float = 1.2f): VisualizerFrame {
+        val safeSensitivity = if (sensitivity.isFinite()) sensitivity.coerceIn(0.4f, 2.5f) else 1.2f
         if (!isPlaying) {
             var anyNonZero = false
             for (i in 0 until bandCount) {
@@ -146,17 +148,19 @@ class AudioVisualizerAnalyzer(
         // Compute RMS + Waveform + Windowed input for FFT
         var sumSq = 0f
         for (i in 0 until fftSize) {
-            val s = pcmScratch[i]
+            val raw = pcmScratch[i]
+            val s = if (raw.isFinite()) raw else 0f
+            pcmScratch[i] = s
             sumSq += s * s
             val revIdx = bitReverse[i]
             real[revIdx] = s * hannWindow[i]
             imag[revIdx] = 0f
         }
-        val rawRms = sqrt(sumSq / fftSize) * sensitivity * 1.85f
+        val rawRms = sqrt(sumSq / fftSize) * safeSensitivity * 1.85f
 
         val step = fftSize / waveformCount
         for (i in 0 until waveformCount) {
-            val targetWave = (pcmScratch[i * step] * sensitivity * 1.15f).coerceIn(-1f, 1f)
+            val targetWave = (pcmScratch[i * step] * safeSensitivity * 1.15f).coerceIn(-1f, 1f)
             smoothedWaveform[i] = smoothedWaveform[i] * 0.42f + targetWave * 0.58f
         }
 
@@ -202,7 +206,7 @@ class AudioVisualizerAnalyzer(
 
             // Normalize and apply perceptual log scaling + high-frequency tilt
             val avgMag = magSum / bins
-            val scaled = (ln(1.0 + avgMag * 0.58 * sensitivity * bandTilt[b]) / 3.35).toFloat().coerceIn(0f, 1f)
+            val scaled = (ln(1.0 + avgMag * 0.58 * safeSensitivity * bandTilt[b]) / 3.35).toFloat().coerceIn(0f, 1f)
 
             // Crisp fast attack, velvety musical exponential decay
             val prev = smoothedSpectrum[b]

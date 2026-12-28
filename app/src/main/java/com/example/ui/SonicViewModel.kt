@@ -1,36 +1,31 @@
 package com.example.ui
 
 import android.app.Application
+import android.content.ContentResolver
 import android.database.ContentObserver
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.VelvetWaveApplication
-import com.example.audio.PlaybackUiState
-import com.example.model.AlbumGroup
-import com.example.model.AppAccentTheme
+import com.example.data.local.ContinueListeningState
 import com.example.model.AppThemeMode
-import com.example.model.ArtistGroup
-import com.example.model.AudioEffectPreset
 import com.example.model.AudioEffectsState
 import com.example.model.AudioTrack
 import com.example.model.DspTelemetry
 import com.example.model.EQ_BAND_COUNT
 import com.example.model.EqPreset
 import com.example.model.FolderGroup
-import com.example.model.GenreGroup
-import com.example.model.LibraryLayoutMode
 import com.example.model.LibrarySortOption
-import com.example.model.Playlist
+import com.example.model.MostPlayedTrack
+import com.example.model.QuickSoundPreset
 import com.example.model.ReverbMode
 import com.example.model.UserSettings
-import com.example.model.VisualizerBackground
 import com.example.model.VisualizerFrame
-import com.example.model.VisualizerStyle
 import com.example.model.normalizeEqBands
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,456 +33,585 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlin.math.abs
-
-data class IndexSearchResults(
-    val query: String = "",
-    val songs: List<AudioTrack> = emptyList(),
-    val artists: List<ArtistGroup> = emptyList(),
-    val albums: List<AlbumGroup> = emptyList(),
-    val playlists: List<Playlist> = emptyList(),
-    val folders: List<FolderGroup> = emptyList()
-) {
-    val isEmpty: Boolean
-        get() = songs.isEmpty() && artists.isEmpty() && albums.isEmpty() && playlists.isEmpty() && folders.isEmpty()
-}
-
-private data class LibrarySnapshot(
-    val tracks: List<AudioTrack>,
-    val artists: List<ArtistGroup>,
-    val albums: List<AlbumGroup>,
-    val playlists: List<Playlist>,
-    val folders: List<FolderGroup>
-)
 
 class SonicViewModel(application: Application) : AndroidViewModel(application) {
 
     private val app = application as VelvetWaveApplication
+    private val musicRepository = app.musicRepository
+    private val preferencesRepository = app.preferencesRepository
     private val scanner = app.localMusicScanner
-    private val repository = app.musicRepository
-    private val prefs = app.preferencesRepository
-    private val playback = app.playbackController
-    private val dsp = app.dspProcessor
-    private val analyzer = app.visualizerAnalyzer
+    private val playbackController = app.playbackController
+    private val dspProcessor = app.dspProcessor
+    private val visualizerAnalyzer = app.visualizerAnalyzer
 
-    private val _hasPermission = MutableStateFlow(false)
-    val hasPermission: StateFlow<Boolean> = _hasPermission.asStateFlow()
+    private val _hasStoragePermission = MutableStateFlow(false)
+    val hasStoragePermission: StateFlow<Boolean> = _hasStoragePermission.asStateFlow()
 
     private val _isScanning = MutableStateFlow(false)
     val isScanning: StateFlow<Boolean> = _isScanning.asStateFlow()
 
-    private val _rawTracks = MutableStateFlow<List<AudioTrack>>(emptyList())
+    private val _tracks = MutableStateFlow<List<AudioTrack>>(emptyList())
+    val tracks: StateFlow<List<AudioTrack>> = _tracks.asStateFlow()
 
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
-    private val _sortOption = MutableStateFlow(LibrarySortOption.TITLE)
+    private val _sortOption = MutableStateFlow(LibrarySortOption.NAME)
     val sortOption: StateFlow<LibrarySortOption> = _sortOption.asStateFlow()
 
-    val playbackState: StateFlow<PlaybackUiState> = playback.playbackState
+    val playbackState = playbackController.playbackState
 
-    val playbackError: StateFlow<String?> = playback.playbackState
-        .map { it.lastErrorMessage }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+    val effectsState: StateFlow<AudioEffectsState> = preferencesRepository.effectsState
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = AudioEffectsState()
+        )
 
-    private val _effectsState = MutableStateFlow(AudioEffectsState())
-    val effectsState: StateFlow<AudioEffectsState> = _effectsState.asStateFlow()
+    val settings: StateFlow<UserSettings> = preferencesRepository.userSettings
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = UserSettings()
+        )
 
-    private val _dspTelemetry = MutableStateFlow(DspTelemetry.SILENT)
-    val dspTelemetry: StateFlow<DspTelemetry> = _dspTelemetry.asStateFlow()
+    val continueListening: StateFlow<ContinueListeningState?> = preferencesRepository.continueListening
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = null
+        )
 
-    private val _settings = MutableStateFlow(UserSettings())
-    val settings: StateFlow<UserSettings> = _settings.asStateFlow()
+    val recentlyPlayed: StateFlow<List<AudioTrack>> = musicRepository.recentlyPlayed
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = emptyList()
+        )
+
+    val mostPlayed: StateFlow<List<MostPlayedTrack>> = musicRepository.mostPlayed
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = emptyList()
+        )
+
+    val recentlyAdded: StateFlow<List<AudioTrack>> = _tracks
+        .combine(_hasStoragePermission) { list, _ ->
+            list.sortedByDescending { it.dateAddedSec }.take(20)
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = emptyList()
+        )
+
+    val filteredTracks: StateFlow<List<AudioTrack>> = combine(
+        _tracks,
+        _searchQuery,
+        _sortOption
+    ) { allTracks, query, sort ->
+        val q = query.trim()
+        val matched = if (q.isEmpty()) {
+            allTracks
+        } else {
+            allTracks.filter { track ->
+                track.title.contains(q, ignoreCase = true) ||
+                    track.artist.contains(q, ignoreCase = true) ||
+                    track.album.contains(q, ignoreCase = true) ||
+                    track.folderName.contains(q, ignoreCase = true)
+            }
+        }
+        sortTracks(matched, sort)
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000L),
+        initialValue = emptyList()
+    )
+
+    val folders: StateFlow<List<FolderGroup>> = combine(_tracks, _sortOption) { allTracks, sort ->
+        allTracks
+            .groupBy { it.folderPath.ifBlank { it.folderName } }
+            .map { (path, groupTracks) ->
+                val sorted = sortTracks(groupTracks, sort)
+                FolderGroup(
+                    path = path,
+                    name = sorted.firstOrNull()?.folderName ?: "Music",
+                    tracks = sorted,
+                    artworkUriString = sorted.firstOrNull { it.artworkUriString != null }?.artworkUriString
+                )
+            }
+            .sortedBy { it.name.lowercase() }
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000L),
+        initialValue = emptyList()
+    )
+
+    val filteredFolders: StateFlow<List<FolderGroup>> = combine(folders, _searchQuery) { list, query ->
+        val q = query.trim()
+        if (q.isEmpty()) {
+            list
+        } else {
+            list.filter { folder ->
+                folder.name.contains(q, ignoreCase = true) ||
+                    folder.tracks.any {
+                        it.title.contains(q, ignoreCase = true) ||
+                            it.artist.contains(q, ignoreCase = true)
+                    }
+            }
+        }
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000L),
+        initialValue = emptyList()
+    )
 
     private val _visualizerFrame = MutableStateFlow(VisualizerFrame.EMPTY)
     val visualizerFrame: StateFlow<VisualizerFrame> = _visualizerFrame.asStateFlow()
 
-    val playlists: StateFlow<List<Playlist>> = repository.playlists
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    private val _dspTelemetry = MutableStateFlow(DspTelemetry.SILENT)
+    val dspTelemetry: StateFlow<DspTelemetry> = _dspTelemetry.asStateFlow()
 
-    val recentlyPlayed: StateFlow<List<AudioTrack>> = repository.recentlyPlayed
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    val favoriteUris: StateFlow<Set<String>> = prefs.favoriteUris
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
-
-    val tracks: StateFlow<List<AudioTrack>> = combine(_rawTracks, _sortOption) { scanned, sort ->
-        when (sort) {
-            LibrarySortOption.TITLE -> scanned.sortedBy { it.title.lowercase() }
-            LibrarySortOption.ARTIST -> scanned.sortedBy { it.artist.lowercase() }
-            LibrarySortOption.DURATION -> scanned.sortedByDescending { it.durationMs }
-            LibrarySortOption.RECENTLY_ADDED -> scanned.sortedByDescending { it.dateAddedSec }
-        }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    val favorites: StateFlow<List<AudioTrack>> = combine(tracks, favoriteUris) { all, favs ->
-        all.filter { it.uriString in favs }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    val totalDurationMs: StateFlow<Long> = tracks
-        .map { list -> list.sumOf { it.durationMs.coerceAtLeast(0L) } }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
-
-    val albums: StateFlow<List<AlbumGroup>> = tracks.map { list ->
-        list.groupBy { it.album to it.albumId }
-            .map { (key, group) ->
-                val sorted = group.sortedBy { it.trackNumber }
-                AlbumGroup(
-                    id = key.second,
-                    name = key.first,
-                    artist = sorted.firstOrNull()?.artist ?: "Unknown",
-                    artworkUriString = sorted.firstOrNull { it.artworkUriString != null }?.artworkUriString,
-                    tracks = sorted
-                )
-            }
-            .sortedBy { it.name.lowercase() }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    val artists: StateFlow<List<ArtistGroup>> = tracks.map { list ->
-        list.groupBy { it.artist }
-            .map { (name, group) ->
-                ArtistGroup(
-                    name = name,
-                    albumCount = group.map { it.album }.distinct().size,
-                    tracks = group.sortedBy { it.title.lowercase() },
-                    artworkUriString = group.firstOrNull { it.artworkUriString != null }?.artworkUriString
-                )
-            }
-            .sortedBy { it.name.lowercase() }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    val folders: StateFlow<List<FolderGroup>> = tracks.map { list ->
-        list.groupBy { it.folderPath.ifBlank { it.folderName } }
-            .map { (path, group) ->
-                FolderGroup(
-                    path = path,
-                    name = group.firstOrNull()?.folderName ?: "Music",
-                    tracks = group.sortedBy { it.title.lowercase() },
-                    artworkUriString = group.firstOrNull { it.artworkUriString != null }?.artworkUriString
-                )
-            }
-            .sortedBy { it.name.lowercase() }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    val genres: StateFlow<List<GenreGroup>> = tracks.map { list ->
-        list.groupBy { it.genre.ifBlank { "Unknown" } }
-            .map { (name, group) ->
-                GenreGroup(
-                    name = name,
-                    tracks = group.sortedBy { it.title.lowercase() },
-                    artworkUriString = group.firstOrNull { it.artworkUriString != null }?.artworkUriString
-                )
-            }
-            .sortedBy { it.name.lowercase() }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    private val librarySnapshot = combine(tracks, artists, albums, playlists, folders) { t, ar, al, pl, f ->
-        LibrarySnapshot(tracks = t, artists = ar, albums = al, playlists = pl, folders = f)
-    }
-
-    val searchResults: StateFlow<IndexSearchResults> = combine(_searchQuery, librarySnapshot) { rawQuery, snap ->
-        val q = rawQuery.trim().lowercase()
-        if (q.isEmpty()) return@combine IndexSearchResults()
-        IndexSearchResults(
-            query = q,
-            songs = snap.tracks.filter {
-                it.title.lowercase().contains(q) ||
-                    it.artist.lowercase().contains(q) ||
-                    it.album.lowercase().contains(q)
-            },
-            artists = snap.artists.filter { it.name.lowercase().contains(q) },
-            albums = snap.albums.filter { it.name.lowercase().contains(q) || it.artist.lowercase().contains(q) },
-            playlists = snap.playlists.filter { it.name.lowercase().contains(q) },
-            folders = snap.folders.filter { it.name.lowercase().contains(q) || it.path.lowercase().contains(q) }
-        )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), IndexSearchResults())
-
-    private var visJob: Job? = null
-    private var telJob: Job? = null
+    private var activeVisualizerConsumers = 0
+    private var visualizerJob: Job? = null
     private var scanJob: Job? = null
-    private val subLock = Any()
-    private var visSubs = 0
-    private var telSubs = 0
-    private var observerRegistered = false
+    private var effectsSaveJob: Job? = null
+    private var localEffectsOverride: AudioEffectsState? = null
+    private val _liveEffects = MutableStateFlow<AudioEffectsState?>(null)
 
-    private val mediaObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+    val uiEffectsState: StateFlow<AudioEffectsState> = combine(
+        effectsState,
+        _liveEffects
+    ) { persisted, override ->
+        override ?: persisted
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = AudioEffectsState()
+    )
+
+    private val contentObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) {
-            if (_hasPermission.value) refreshLibrary(silent = true)
+            if (_hasStoragePermission.value) {
+                scanLibrary()
+            }
         }
     }
 
     init {
-        playback.connect()
-        viewModelScope.launch {
-            runCatching {
-                val s = prefs.userSettings.first()
-                _settings.value = s
-                playback.setCrossfadeDurationSec(s.crossfadeDurationSec)
-                val fx = prefs.effectsState.first()
-                _effectsState.value = fx
-                app.currentEffectsState.value = fx
-                playback.applyEffects(fx)
+        playbackController.connect()
+
+        preferencesRepository.effectsState
+            .onEach { saved ->
+                if (localEffectsOverride == null) {
+                    app.currentEffectsState.value = saved
+                    playbackController.applyEffects(saved)
+                }
+            }
+            .launchIn(viewModelScope)
+
+        try {
+            val resolver: ContentResolver = app.contentResolver
+            resolver.registerContentObserver(
+                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                true,
+                contentObserver
+            )
+        } catch (_: Throwable) {
+            // Safe ignore if registration fails in restricted test contexts
+        }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        visualizerJob?.cancel()
+        scanJob?.cancel()
+        try {
+            app.contentResolver.unregisterContentObserver(contentObserver)
+        } catch (_: Throwable) {
+        }
+        playbackController.release()
+    }
+
+    fun setVisualizerConsumerActive(active: Boolean) {
+        if (active) {
+            activeVisualizerConsumers++
+            dspProcessor.visualizerSubscribers.incrementAndGet()
+            if (activeVisualizerConsumers == 1) {
+                startVisualizerTicker()
+            }
+        } else {
+            if (activeVisualizerConsumers > 0) {
+                activeVisualizerConsumers--
+                val current = dspProcessor.visualizerSubscribers.decrementAndGet()
+                if (current < 0) dspProcessor.visualizerSubscribers.set(0)
+            }
+            if (activeVisualizerConsumers == 0) {
+                visualizerJob?.cancel()
+                visualizerJob = null
             }
         }
-        viewModelScope.launch {
-            prefs.userSettings.collect { s ->
-                _settings.value = s
-                playback.setCrossfadeDurationSec(s.crossfadeDurationSec)
+    }
+
+    private fun startVisualizerTicker() {
+        visualizerJob?.cancel()
+        visualizerJob = viewModelScope.launch {
+            while (isActive) {
+                val playing = playbackState.value.isPlaying
+                _visualizerFrame.value = visualizerAnalyzer.sampleFrame(isPlaying = playing)
+                _dspTelemetry.value = dspProcessor.getTelemetry()
+                delay(if (playing) 32L else 85L)
             }
         }
     }
 
     fun onPermissionResult(granted: Boolean) {
-        val was = _hasPermission.value
-        _hasPermission.value = granted
-        if (granted) {
-            if (!observerRegistered) {
-                runCatching {
-                    app.contentResolver.registerContentObserver(
-                        MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, true, mediaObserver
-                    )
-                    observerRegistered = true
-                }
-            }
-            refreshLibrary(silent = was && _rawTracks.value.isNotEmpty())
+        val wasGranted = _hasStoragePermission.value
+        _hasStoragePermission.value = granted
+        if (granted && (!wasGranted || _tracks.value.isEmpty())) {
+            scanLibrary()
         }
     }
 
-    override fun onCleared() {
-        visJob?.cancel()
-        telJob?.cancel()
-        scanJob?.cancel()
-        synchronized(subLock) {
-            visSubs = 0
-            telSubs = 0
-            dsp.visualizerSubscribers.set(0)
-        }
-        if (observerRegistered) {
-            runCatching { app.contentResolver.unregisterContentObserver(mediaObserver) }
-            observerRegistered = false
-        }
-        super.onCleared()
-    }
-
-    fun refreshLibrary(silent: Boolean = false) {
-        scanJob?.cancel()
+    fun scanLibrary() {
+        if (!_hasStoragePermission.value) return
+        if (scanJob?.isActive == true) return
         scanJob = viewModelScope.launch {
-            if (!silent) _isScanning.value = true
-            val scanned = withContext(Dispatchers.IO) {
-                runCatching { scanner.scanDeviceMusic() }.getOrDefault(emptyList())
+            _isScanning.value = true
+            try {
+                val scanned = scanner.scanDeviceMusic()
+                _tracks.value = scanned
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+            } finally {
+                _isScanning.value = false
             }
-            if (scanned != _rawTracks.value) _rawTracks.value = scanned
-            _isScanning.value = false
         }
     }
 
-    fun setSearchQuery(q: String) { _searchQuery.value = q }
-    fun setSortOption(o: LibrarySortOption) { _sortOption.value = o }
-    fun setLayoutMode(m: LibraryLayoutMode) = updateSettings { it.copy(libraryLayoutMode = m) }
-    fun dismissPlaybackError() = playback.clearError()
+    fun setSearchQuery(query: String) {
+        _searchQuery.value = query
+    }
 
-    // Playback
-    fun playList(list: List<AudioTrack>, index: Int) = playback.playTracks(list, index, false)
-    fun shuffleList(list: List<AudioTrack>) = playback.playTracks(list, 0, true)
-    fun playNext(track: AudioTrack) = playback.playNextInQueue(track)
-    fun addToQueue(track: AudioTrack) = playback.addToQueue(track)
-    fun playQueueAt(index: Int) = playback.playQueueItemAt(index)
-    fun removeQueueAt(index: Int) = playback.removeFromQueue(index)
-    fun moveQueue(from: Int, to: Int) = playback.moveQueueItem(from, to)
-    fun shuffleQueue() = playback.shuffleQueue()
-    fun clearQueue() = playback.clearQueue()
-    fun togglePlayPause() = playback.togglePlayPause()
-    fun seekTo(ms: Long) = playback.seekTo(ms)
-    fun next() = playback.nextTrack()
-    fun previous() = playback.previousTrack()
-    fun toggleShuffle() = playback.toggleShuffleMode()
-    fun cycleRepeat() = playback.cycleRepeatMode()
-    fun toggleFavorite(uri: String) { viewModelScope.launch { prefs.toggleFavorite(uri) } }
+    fun setSortOption(option: LibrarySortOption) {
+        _sortOption.value = option
+    }
 
-    fun clearHistory() {
-        viewModelScope.launch(Dispatchers.IO) {
-            runCatching { repository.clearRecentlyPlayed() }
+    fun playTrack(track: AudioTrack, sourceList: List<AudioTrack> = filteredTracks.value) {
+        val queue = sourceList.ifEmpty { listOf(track) }
+        val index = queue.indexOfFirst { it.id == track.id || it.uriString == track.uriString }
+            .let { if (it >= 0) it else 0 }
+        val finalQueue = if (queue.any { it.id == track.id || it.uriString == track.uriString }) {
+            queue
+        } else {
+            listOf(track) + queue
+        }
+        playbackController.playTracks(finalQueue, index)
+    }
+
+    fun playTrackAt(queue: List<AudioTrack>, index: Int) {
+        if (queue.isEmpty()) return
+        playbackController.playTracks(queue, index.coerceIn(0, queue.lastIndex))
+    }
+
+    fun resumeContinueListening() {
+        val saved = continueListening.value ?: return
+        if (saved.trackUri.isBlank()) return
+        val library = _tracks.value
+        val existingIdx = library.indexOfFirst { it.uriString == saved.trackUri }
+        if (existingIdx >= 0) {
+            playbackController.playTracks(
+                tracks = library,
+                startIndex = existingIdx,
+                startPositionMs = saved.positionMs.coerceAtLeast(0L)
+            )
+        } else {
+            val fallbackTrack = AudioTrack(
+                id = saved.trackUri.hashCode().toLong(),
+                title = saved.title.ifBlank { "Unknown Track" },
+                artist = saved.artist.ifBlank { "Unknown Artist" },
+                album = saved.album.ifBlank { "Local Music" },
+                albumId = 0L,
+                durationMs = saved.durationMs,
+                uriString = saved.trackUri,
+                artworkUriString = saved.artworkUriString
+            )
+            playbackController.playTracks(
+                tracks = listOf(fallbackTrack),
+                startIndex = 0,
+                startPositionMs = saved.positionMs.coerceAtLeast(0L)
+            )
         }
     }
 
-    // Playlists
-    fun createPlaylist(name: String) { viewModelScope.launch { repository.createPlaylist(name) } }
-    fun renamePlaylist(id: Long, name: String) { viewModelScope.launch { repository.renamePlaylist(id, name) } }
-    fun deletePlaylist(id: Long) { viewModelScope.launch { repository.deletePlaylist(id) } }
-    fun addToPlaylist(id: Long, track: AudioTrack) { viewModelScope.launch { repository.addTrackToPlaylist(id, track) } }
-    fun removeFromPlaylist(id: Long, idx: Int) { viewModelScope.launch { repository.removeTrackFromPlaylist(id, idx) } }
-    fun moveInPlaylist(id: Long, from: Int, to: Int) { viewModelScope.launch { repository.moveTrackInPlaylist(id, from, to) } }
+    fun togglePlayPause() = playbackController.togglePlayPause()
 
-    // DSP Mixer
-    private fun setEffects(transform: (AudioEffectsState) -> AudioEffectsState) {
-        val next = transform(_effectsState.value)
-        _effectsState.value = next
-        app.currentEffectsState.value = next
-        playback.applyEffects(next)
-        viewModelScope.launch { prefs.saveEffectsState(next) }
-    }
+    fun next() = playbackController.next()
 
-    fun applyEffectPreset(preset: AudioEffectPreset) = setEffects { cur ->
-        when (preset) {
-            AudioEffectPreset.NORMAL -> AudioEffectsState(limiterEnabled = cur.limiterEnabled)
-            AudioEffectPreset.STUDIO -> cur.copy(
-                masterEnabled = true, speed = 1f, pitch = 1f,
-                eqEnabled = true, eqPreset = EqPreset.CINEMATIC, eqBandsDb = EqPreset.CINEMATIC.bandsDb, eqPreampDb = EqPreset.CINEMATIC.preampDb,
-                stereoWidenerEnabled = true, stereoWidth = 1.38f, clarityEnabled = true, clarityIntensity = 0.52f,
-                reverbEnabled = true, reverbMode = ReverbMode.STUDIO, reverbIntensity = 0.24f,
-                lofiEnabled = false, hardcoreEnabled = false, activePreset = preset
-            )
-            AudioEffectPreset.BASS -> cur.copy(
-                masterEnabled = true, speed = 1f, pitch = 1f,
-                eqEnabled = true, eqPreset = EqPreset.BASS, eqBandsDb = EqPreset.BASS.bandsDb, eqPreampDb = EqPreset.BASS.preampDb,
-                bassBoostEnabled = true, bassIntensity = 0.78f, activePreset = preset
-            )
-            AudioEffectPreset.VOCAL -> cur.copy(
-                masterEnabled = true, speed = 1f, pitch = 1f,
-                eqEnabled = true, eqPreset = EqPreset.VOCAL, eqBandsDb = EqPreset.VOCAL.bandsDb, eqPreampDb = EqPreset.VOCAL.preampDb,
-                clarityEnabled = true, clarityIntensity = 0.65f, bassBoostEnabled = false, activePreset = preset
-            )
-            AudioEffectPreset.SLOW -> cur.copy(
+    fun previous() = playbackController.previous()
+
+    fun seekTo(positionMs: Long) = playbackController.seekTo(positionMs)
+
+    fun toggleShuffle() = playbackController.toggleShuffle()
+
+    fun cycleRepeatMode() = playbackController.cycleRepeatMode()
+
+    fun clearPlaybackError() = playbackController.clearError()
+
+    // --- FX Studio & Quick Sound Presets ---
+
+    fun applyQuickPreset(preset: QuickSoundPreset) {
+        val next = when (preset) {
+            QuickSoundPreset.NORMAL -> AudioEffectsState(
                 masterEnabled = true,
-                speed = _settings.value.defaultSlowedSpeed.coerceIn(0.75f, 0.92f),
-                pitch = _settings.value.defaultSlowedSpeed.coerceIn(0.75f, 0.92f),
-                pitchLinkedToSpeed = true, reverbEnabled = true, reverbMode = ReverbMode.STUDIO, reverbIntensity = 0.50f,
-                stereoWidenerEnabled = true, stereoWidth = 1.32f, activePreset = preset
+                speed = 1.00f,
+                slowedEnabled = false,
+                eqEnabled = false,
+                eqPreampDb = 0f,
+                eqBandsDb = List(EQ_BAND_COUNT) { 0f },
+                eqPreset = EqPreset.CUSTOM,
+                reverbEnabled = false,
+                reverbMode = ReverbMode.ROOM,
+                reverbIntensity = 0.45f,
+                bassBoostEnabled = false,
+                bassIntensity = 0.50f
             )
-            AudioEffectPreset.SUPER_SLOW -> cur.copy(
-                masterEnabled = true, speed = 0.70f, pitch = 0.70f, pitchLinkedToSpeed = true,
-                reverbEnabled = true, reverbMode = ReverbMode.AMBIENT, reverbIntensity = 0.70f,
-                stereoWidenerEnabled = true, stereoWidth = 1.50f, activePreset = preset
+            QuickSoundPreset.SLOWED_REVERB -> uiEffectsState.value.copy(
+                masterEnabled = true,
+                slowedEnabled = true,
+                speed = 0.84f,
+                bassBoostEnabled = true,
+                bassIntensity = 0.38f,
+                reverbEnabled = true,
+                reverbMode = ReverbMode.HALL,
+                reverbIntensity = 0.56f
             )
-            AudioEffectPreset.NIGHTCORE -> cur.copy(
-                masterEnabled = true, speed = 1.22f, pitch = 1.22f, pitchLinkedToSpeed = true,
-                eqEnabled = false, eqPreset = EqPreset.FLAT, eqBandsDb = EqPreset.FLAT.bandsDb, eqPreampDb = 0f,
-                reverbEnabled = false, bassBoostEnabled = false, lofiEnabled = false, hardcoreEnabled = false, activePreset = preset
+            QuickSoundPreset.DEEP_SPACE -> uiEffectsState.value.copy(
+                masterEnabled = true,
+                slowedEnabled = true,
+                speed = 0.78f,
+                reverbEnabled = true,
+                reverbMode = ReverbMode.DEEP_SPACE,
+                reverbIntensity = 0.72f,
+                bassBoostEnabled = true,
+                bassIntensity = 0.46f
             )
-            AudioEffectPreset.LOFI -> cur.copy(
-                masterEnabled = true, speed = 0.90f, pitch = 0.90f, pitchLinkedToSpeed = true,
-                lofiEnabled = true, lofiIntensity = 0.68f, reverbEnabled = true, reverbMode = ReverbMode.ROOM, reverbIntensity = 0.42f,
-                clarityEnabled = false, hardcoreEnabled = false, activePreset = preset
+            QuickSoundPreset.BASS_BOOST -> uiEffectsState.value.copy(
+                masterEnabled = true,
+                slowedEnabled = false,
+                speed = 1.00f,
+                bassBoostEnabled = true,
+                bassIntensity = 0.80f,
+                eqEnabled = true,
+                eqPreset = EqPreset.HIP_HOP,
+                eqBandsDb = EqPreset.HIP_HOP.bandsDb,
+                eqPreampDb = EqPreset.HIP_HOP.preampDb,
+                reverbEnabled = false
+            )
+            QuickSoundPreset.ROCK -> applyBuiltInEqToState(EqPreset.ROCK)
+            QuickSoundPreset.HIP_HOP -> applyBuiltInEqToState(EqPreset.HIP_HOP)
+            QuickSoundPreset.ELECTRONIC -> applyBuiltInEqToState(EqPreset.ELECTRONIC)
+            QuickSoundPreset.ACOUSTIC -> applyBuiltInEqToState(EqPreset.ACOUSTIC)
+        }
+        commitEffects(next, immediateSave = true)
+    }
+
+    private fun applyBuiltInEqToState(preset: EqPreset): AudioEffectsState {
+        return uiEffectsState.value.copy(
+            masterEnabled = true,
+            eqEnabled = true,
+            eqPreset = preset,
+            eqBandsDb = preset.bandsDb,
+            eqPreampDb = preset.preampDb
+        )
+    }
+
+    fun setMasterEnabled(enabled: Boolean) {
+        commitEffects(uiEffectsState.value.copy(masterEnabled = enabled), immediateSave = true)
+    }
+
+    fun setEqEnabled(enabled: Boolean) {
+        commitEffects(uiEffectsState.value.copy(eqEnabled = enabled), immediateSave = true)
+    }
+
+    fun applyEqPreset(preset: EqPreset) {
+        val current = uiEffectsState.value
+        val next = if (preset == EqPreset.CUSTOM) {
+            current.copy(
+                eqEnabled = true,
+                eqPreset = EqPreset.CUSTOM
+            )
+        } else {
+            current.copy(
+                eqEnabled = true,
+                eqPreset = preset,
+                eqBandsDb = preset.bandsDb,
+                eqPreampDb = preset.preampDb
             )
         }
+        commitEffects(next, immediateSave = true)
     }
 
-    fun setEqEnabled(on: Boolean) = setEffects { it.copy(masterEnabled = true, eqEnabled = on) }
-    fun applyEqPreset(p: EqPreset) = setEffects {
-        it.copy(masterEnabled = true, eqEnabled = p != EqPreset.FLAT, eqPreset = p, eqBandsDb = p.bandsDb, eqPreampDb = p.preampDb)
+    fun setEqBand(bandIndex: Int, gainDb: Float) {
+        val current = uiEffectsState.value
+        val mutable = normalizeEqBands(current.eqBandsDb).toMutableList()
+        if (bandIndex !in mutable.indices) return
+        mutable[bandIndex] = gainDb.coerceIn(-12f, 12f)
+        commitEffects(
+            current.copy(
+                eqEnabled = true,
+                eqPreset = EqPreset.CUSTOM,
+                eqBandsDb = mutable
+            ),
+            immediateSave = false
+        )
     }
-    fun setEqBand(idx: Int, db: Float) = setEffects { cur ->
-        if (idx !in 0 until EQ_BAND_COUNT) return@setEffects cur
-        val b = normalizeEqBands(cur.eqBandsDb).toMutableList()
-        b[idx] = db.coerceIn(-12f, 12f)
-        cur.copy(masterEnabled = true, eqEnabled = true, eqPreset = EqPreset.CUSTOM, eqBandsDb = b)
-    }
-    fun setEqPreamp(db: Float) = setEffects { it.copy(masterEnabled = true, eqEnabled = true, eqPreampDb = db.coerceIn(-6f, 6f)) }
-    fun setSpeed(s: Float) = setEffects { cur ->
-        val c = s.coerceIn(0.50f, 1.50f).let { if (abs(it - 1f) < 0.015f) 1f else it }
-        cur.copy(masterEnabled = true, speed = c, pitch = if (cur.pitchLinkedToSpeed) c else cur.pitch)
-    }
-    fun setPitch(p: Float) = setEffects { cur ->
-        val c = p.coerceIn(0.50f, 1.50f).let { if (abs(it - 1f) < 0.015f) 1f else it }
-        cur.copy(masterEnabled = true, pitch = c, pitchLinkedToSpeed = false)
-    }
-    fun setPitchLinked(linked: Boolean) = setEffects { cur ->
-        cur.copy(pitchLinkedToSpeed = linked, pitch = if (linked) cur.speed else cur.pitch)
-    }
-    fun toggleBass() = setEffects { it.copy(masterEnabled = true, bassBoostEnabled = !it.bassBoostEnabled) }
-    fun setBass(v: Float) = setEffects { it.copy(masterEnabled = true, bassBoostEnabled = true, bassIntensity = v.coerceIn(0f, 1f)) }
-    fun toggleWidener() = setEffects { it.copy(masterEnabled = true, stereoWidenerEnabled = !it.stereoWidenerEnabled) }
-    fun setWidth(v: Float) = setEffects { it.copy(masterEnabled = true, stereoWidenerEnabled = true, stereoWidth = v.coerceIn(0f, 2f)) }
-    fun toggleClarity() = setEffects { it.copy(masterEnabled = true, clarityEnabled = !it.clarityEnabled) }
-    fun setClarity(v: Float) = setEffects { it.copy(masterEnabled = true, clarityEnabled = true, clarityIntensity = v.coerceIn(0f, 1f)) }
-    fun toggleReverb() = setEffects { it.copy(masterEnabled = true, reverbEnabled = !it.reverbEnabled) }
-    fun setReverbMode(m: ReverbMode) = setEffects { it.copy(masterEnabled = true, reverbEnabled = true, reverbMode = m) }
-    fun setReverb(v: Float) = setEffects { it.copy(masterEnabled = true, reverbEnabled = true, reverbIntensity = v.coerceIn(0f, 1f)) }
-    fun toggleLofi() = setEffects { it.copy(masterEnabled = true, lofiEnabled = !it.lofiEnabled) }
-    fun setLofi(v: Float) = setEffects { it.copy(masterEnabled = true, lofiEnabled = true, lofiIntensity = v.coerceIn(0f, 1f)) }
-    fun toggleHardcore() = setEffects { it.copy(masterEnabled = true, hardcoreEnabled = !it.hardcoreEnabled) }
-    fun setHardcore(v: Float) = setEffects { it.copy(masterEnabled = true, hardcoreEnabled = true, hardcoreIntensity = v.coerceIn(0f, 1f)) }
-    fun setHardcoreDrive(v: Float) = setEffects { it.copy(masterEnabled = true, hardcoreEnabled = true, hardcoreDrive = v.coerceIn(0f, 1f)) }
-    fun setLimiter(on: Boolean) = setEffects { it.copy(limiterEnabled = on) }
-    fun resetEffects() = setEffects { AudioEffectsState() }
 
-    // Settings
-    fun updateSettings(transform: (UserSettings) -> UserSettings) {
-        val next = transform(_settings.value)
-        _settings.value = next
-        playback.setCrossfadeDurationSec(next.crossfadeDurationSec)
-        viewModelScope.launch { prefs.saveUserSettings(next) }
+    fun setEqPreamp(preampDb: Float) {
+        val current = uiEffectsState.value
+        commitEffects(
+            current.copy(
+                eqEnabled = true,
+                eqPreset = EqPreset.CUSTOM,
+                eqPreampDb = preampDb.coerceIn(-6f, 6f)
+            ),
+            immediateSave = false
+        )
     }
-    fun setThemeMode(mode: AppThemeMode) = updateSettings { it.copy(themeMode = mode) }
-    fun setAccentTheme(t: AppAccentTheme) = updateSettings { it.copy(accentTheme = t) }
-    fun setVisualizerStyle(s: VisualizerStyle) = updateSettings { it.copy(visualizerStyle = s) }
-    fun setVisualizerBackground(b: VisualizerBackground) = updateSettings { it.copy(visualizerBackground = b) }
 
-    // Zero-CPU-when-hidden observers (synchronized subscriber counter)
-    fun registerVisualizer() {
-        val shouldStart = synchronized(subLock) {
-            visSubs++
-            dsp.visualizerSubscribers.set(visSubs)
-            visJob?.isActive != true
-        }
-        if (shouldStart) {
-            visJob = viewModelScope.launch {
-                while (isActive) {
-                    val active = synchronized(subLock) { visSubs > 0 }
-                    if (!active) break
-                    val playing = playbackState.value.isPlaying
-                    _visualizerFrame.value = analyzer.sampleFrame(playing, _settings.value.visualizerSensitivity)
-                    delay(if (playing) 22L else 85L)
-                }
+    fun setBassEnabled(enabled: Boolean) {
+        commitEffects(uiEffectsState.value.copy(bassBoostEnabled = enabled), immediateSave = true)
+    }
+
+    fun setBassIntensity(intensity: Float) {
+        val clamped = intensity.coerceIn(0f, 1f)
+        commitEffects(
+            uiEffectsState.value.copy(
+                bassBoostEnabled = clamped > 0.01f || uiEffectsState.value.bassBoostEnabled,
+                bassIntensity = clamped
+            ),
+            immediateSave = false
+        )
+    }
+
+    fun setReverbEnabled(enabled: Boolean) {
+        commitEffects(uiEffectsState.value.copy(reverbEnabled = enabled), immediateSave = true)
+    }
+
+    fun setReverbMode(mode: ReverbMode) {
+        commitEffects(
+            uiEffectsState.value.copy(
+                reverbEnabled = true,
+                reverbMode = mode
+            ),
+            immediateSave = true
+        )
+    }
+
+    fun setReverbIntensity(intensity: Float) {
+        val clamped = intensity.coerceIn(0f, 1f)
+        commitEffects(
+            uiEffectsState.value.copy(
+                reverbEnabled = clamped > 0.01f || uiEffectsState.value.reverbEnabled,
+                reverbIntensity = clamped
+            ),
+            immediateSave = false
+        )
+    }
+
+    fun setSlowedEnabled(enabled: Boolean) {
+        val current = uiEffectsState.value
+        val nextSpeed = if (enabled && abs(current.speed - 1.00f) < 0.01f) 0.85f else current.speed
+        commitEffects(
+            current.copy(
+                slowedEnabled = enabled,
+                speed = if (enabled) nextSpeed.coerceIn(0.50f, 1.00f) else 1.00f
+            ),
+            immediateSave = true
+        )
+    }
+
+    fun setSlowedSpeed(speed: Float) {
+        val clamped = speed.coerceIn(0.50f, 1.00f)
+        commitEffects(
+            uiEffectsState.value.copy(
+                slowedEnabled = clamped < 0.99f,
+                speed = clamped
+            ),
+            immediateSave = false
+        )
+    }
+
+    private fun commitEffects(next: AudioEffectsState, immediateSave: Boolean) {
+        localEffectsOverride = next
+        _liveEffects.value = next
+        app.currentEffectsState.value = next
+        playbackController.applyEffects(next)
+
+        effectsSaveJob?.cancel()
+        effectsSaveJob = viewModelScope.launch {
+            if (!immediateSave) {
+                delay(180L)
             }
+            preferencesRepository.saveEffectsState(next)
+            localEffectsOverride = null
+            _liveEffects.value = null
         }
     }
 
-    fun unregisterVisualizer() {
-        val shouldStop = synchronized(subLock) {
-            visSubs = (visSubs - 1).coerceAtLeast(0)
-            dsp.visualizerSubscribers.set(visSubs)
-            visSubs == 0
-        }
-        if (shouldStop) {
-            visJob?.cancel()
-            visJob = null
-            _visualizerFrame.value = VisualizerFrame.EMPTY
+    // --- Settings ---
+
+    fun setThemeMode(mode: AppThemeMode) {
+        viewModelScope.launch {
+            preferencesRepository.saveUserSettings(settings.value.copy(themeMode = mode))
         }
     }
 
-    fun registerTelemetry() {
-        val shouldStart = synchronized(subLock) {
-            telSubs++
-            telJob?.isActive != true
+    fun setNotificationOverlayEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.saveUserSettings(
+                settings.value.copy(notificationOverlayEnabled = enabled)
+            )
         }
-        if (shouldStart) {
-            telJob = viewModelScope.launch {
-                while (isActive) {
-                    val active = synchronized(subLock) { telSubs > 0 }
-                    if (!active) break
-                    _dspTelemetry.value = dsp.getTelemetry()
-                    delay(if (playbackState.value.isPlaying) 50L else 180L)
-                }
+    }
+
+    fun activeQuickPreset(effects: AudioEffectsState): QuickSoundPreset? {
+        return when {
+            effects.isDefaultFlat && effects.masterEnabled -> QuickSoundPreset.NORMAL
+            effects.masterEnabled && effects.slowedEnabled && effects.reverbEnabled &&
+                effects.reverbMode == ReverbMode.DEEP_SPACE -> QuickSoundPreset.DEEP_SPACE
+            effects.masterEnabled && effects.slowedEnabled && effects.reverbEnabled ->
+                QuickSoundPreset.SLOWED_REVERB
+            effects.masterEnabled && effects.bassBoostEnabled && !effects.slowedEnabled &&
+                !effects.reverbEnabled -> QuickSoundPreset.BASS_BOOST
+            effects.masterEnabled && effects.eqEnabled && !effects.slowedEnabled -> when (effects.eqPreset) {
+                EqPreset.ROCK -> QuickSoundPreset.ROCK
+                EqPreset.HIP_HOP -> QuickSoundPreset.HIP_HOP
+                EqPreset.ELECTRONIC -> QuickSoundPreset.ELECTRONIC
+                EqPreset.ACOUSTIC -> QuickSoundPreset.ACOUSTIC
+                else -> null
             }
+            else -> null
         }
     }
 
-    fun unregisterTelemetry() {
-        val shouldStop = synchronized(subLock) {
-            telSubs = (telSubs - 1).coerceAtLeast(0)
-            telSubs == 0
-        }
-        if (shouldStop) {
-            telJob?.cancel()
-            telJob = null
-            _dspTelemetry.value = DspTelemetry.SILENT
-        }
+    private fun sortTracks(
+        tracks: List<AudioTrack>,
+        option: LibrarySortOption
+    ): List<AudioTrack> = when (option) {
+        LibrarySortOption.NAME -> tracks.sortedBy { it.title.lowercase() }
+        LibrarySortOption.ARTIST -> tracks.sortedWith(
+            compareBy<AudioTrack> { it.artist.lowercase() }.thenBy { it.title.lowercase() }
+        )
+        LibrarySortOption.RECENTLY_ADDED -> tracks.sortedByDescending { it.dateAddedSec }
     }
 }

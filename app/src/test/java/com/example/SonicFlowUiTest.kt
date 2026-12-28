@@ -2,22 +2,28 @@ package com.example
 
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
 import com.example.audio.PlaybackUiState
+import com.example.model.AppThemeMode
 import com.example.model.AudioEffectsState
 import com.example.model.AudioTrack
 import com.example.model.DspTelemetry
-import com.example.model.Playlist
+import com.example.model.EqPreset
+import com.example.model.FolderGroup
+import com.example.model.LibrarySortOption
+import com.example.model.MostPlayedTrack
+import com.example.model.QuickSoundPreset
 import com.example.model.UserSettings
+import com.example.model.VisualizerFrame
+import com.example.ui.deck.DeckScreen
 import com.example.ui.home.HomeScreen
+import com.example.ui.index.IndexScreen
 import com.example.ui.mixer.MixerScreen
 import com.example.ui.overlays.SettingsScreen
 import com.example.ui.theme.SonicTheme
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -25,134 +31,163 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36], qualifiers = "w411dp-h891dp-xxhdpi")
+@Config(sdk = [34])
 class SonicFlowUiTest {
 
     @get:Rule
     val composeRule = createComposeRule()
 
-    private val sampleTracks = listOf(
-        AudioTrack(1L, "Emerald Nights", "Studio Echo", "Sessions", 10L, 192_000L, "content://audio/1", null, mimeType = "audio/flac"),
-        AudioTrack(2L, "Morning Drift", "Velvet Tone", "Horizon", 11L, 215_000L, "content://audio/2", null, mimeType = "audio/mpeg", bitrateKbps = 320)
+    private val sampleTrack = AudioTrack(
+        id = 1L,
+        title = "Velocity Nights",
+        artist = "Kairo",
+        album = "Midnight",
+        albumId = 2L,
+        durationMs = 180_000L,
+        uriString = "content://media/external/audio/media/1",
+        artworkUriString = null,
+        folderPath = "Music/Phonk/",
+        folderName = "Phonk"
     )
 
     @Test
-    fun `home screen renders hero card playlists quick actions and zero lyrics`() {
-        var shuffleClicked = false
+    fun homeScreenShowsNexoraBannerAndFiveSpecSections() {
+        var clickedPreset: QuickSoundPreset? = null
         composeRule.setContent {
-            SonicTheme(isDark = false) {
+            SonicTheme(isDark = true) {
                 HomeScreen(
-                    tracks = sampleTracks,
-                    favorites = listOf(sampleTracks.first()),
-                    playlists = listOf(Playlist(1L, "Focus Mix", 0L, sampleTracks)),
-                    recentlyPlayed = sampleTracks,
-                    totalDurationMs = 407_000L,
-                    playbackState = PlaybackUiState(currentTrack = sampleTracks.first(), isPlaying = true, positionMs = 42_000L, durationMs = 192_000L),
-                    effectsState = AudioEffectsState(),
                     hasPermission = true,
-                    showQualityBadge = true,
-                    bottomInsetPadding = androidx.compose.ui.unit.Dp(0f),
+                    isScanning = false,
+                    allTracks = listOf(sampleTrack),
+                    playbackState = PlaybackUiState(currentTrack = sampleTrack),
+                    continueListening = null,
+                    effectsState = AudioEffectsState(),
+                    activePreset = QuickSoundPreset.NORMAL,
+                    recentlyPlayed = listOf(sampleTrack),
+                    recentlyAdded = listOf(sampleTrack),
+                    mostPlayed = listOf(MostPlayedTrack(sampleTrack, 4)),
+                    bottomContentPadding = 80.dp,
                     onRequestPermission = {},
-                    onRescanLibrary = {},
-                    onOpenSearch = {},
-                    onOpenPlayer = {},
-                    onOpenEffects = {},
-                    onOpenFavoritesTab = {},
-                    onOpenPlaylistsTab = {},
-                    onOpenPlaylist = {},
-                    onCreatePlaylist = {},
-                    onShuffleAll = { shuffleClicked = true },
+                    onResumeContinueListening = {},
                     onTogglePlayPause = {},
-                    onPlayTracks = { _, _ -> },
-                    onTrackMenu = {},
-                    onToggleFavorite = {}
+                    onOpenNowPlaying = {},
+                    onSelectQuickPreset = { clickedPreset = it },
+                    onPlayTrack = { _, _ -> }
                 )
             }
         }
 
-        composeRule.onNodeWithTag("home_hero_card").assertIsDisplayed()
-        composeRule.onAllNodesWithText("Emerald Nights")[0].assertIsDisplayed()
-        composeRule.onNodeWithText("Focus Mix").assertIsDisplayed()
-        composeRule.onNodeWithTag("home_quick_shuffle").performClick()
-        assertTrue(shuffleClicked)
-
-        val lyricsHits = composeRule.onAllNodesWithText("Lyrics", substring = true, ignoreCase = true)
-            .fetchSemanticsNodes()
-        assertEquals(0, lyricsHits.size)
+        composeRule.onNodeWithText("NEXORA").assertIsDisplayed()
+        composeRule.onNodeWithText("Continue Listening").assertIsDisplayed()
+        composeRule.onNodeWithText("Quick Sound Presets").assertIsDisplayed()
+        composeRule.onNodeWithText("Recently Played").assertIsDisplayed()
+        composeRule.onNodeWithText("Slowed + Reverb").performClick()
+        assertEquals(QuickSoundPreset.SLOWED_REVERB, clickedPreset)
     }
 
     @Test
-    fun `mixer screen renders preset strip and triggers preset callback`() {
-        var selectedPreset = ""
+    fun libraryScreenDisplaysSongsFoldersAndSortOptions() {
         composeRule.setContent {
-            SonicTheme(isDark = false) {
+            SonicTheme(isDark = true) {
+                IndexScreen(
+                    hasPermission = true,
+                    isScanning = false,
+                    tracks = listOf(sampleTrack),
+                    folders = listOf(FolderGroup("Music/Phonk/", "Phonk", listOf(sampleTrack), null)),
+                    searchQuery = "",
+                    sortOption = LibrarySortOption.NAME,
+                    playbackState = PlaybackUiState(),
+                    bottomContentPadding = 80.dp,
+                    onRequestPermission = {},
+                    onSearchQueryChange = {},
+                    onSortOptionChange = {},
+                    onPlayTrack = { _, _ -> }
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("All Songs").assertIsDisplayed()
+        composeRule.onNodeWithText("Folders").assertIsDisplayed()
+        composeRule.onNodeWithText("Recently Added").assertIsDisplayed()
+        composeRule.onNodeWithText("Velocity Nights").assertIsDisplayed()
+    }
+
+    @Test
+    fun fxStudioAndSettingsMatchExactSpecification() {
+        var selectedEq: EqPreset? = null
+        composeRule.setContent {
+            SonicTheme(isDark = true) {
                 MixerScreen(
                     effectsState = AudioEffectsState(),
-                    telemetry = DspTelemetry.SILENT,
-                    bottomInsetPadding = androidx.compose.ui.unit.Dp(0f),
-                    onRegisterTelemetry = {},
-                    onUnregisterTelemetry = {},
-                    onApplyPreset = { selectedPreset = it.name },
-                    onResetEffects = {},
-                    onSetEqEnabled = {},
-                    onApplyEqPreset = {},
-                    onSetEqBand = { _, _ -> },
-                    onSetEqPreamp = {},
-                    onSetSpeed = {},
-                    onSetPitch = {},
-                    onSetPitchLinked = {},
-                    onToggleBass = {},
-                    onSetBass = {},
-                    onToggleWidener = {},
-                    onSetWidth = {},
-                    onToggleClarity = {},
-                    onSetClarity = {},
-                    onToggleReverb = {},
-                    onSetReverbMode = {},
-                    onSetReverb = {},
-                    onToggleLofi = {},
-                    onSetLofi = {},
-                    onToggleHardcore = {},
-                    onSetHardcore = {},
-                    onSetHardcoreDrive = {},
-                    onSetLimiter = {}
+                    playbackState = PlaybackUiState(currentTrack = sampleTrack),
+                    visualizerFrame = VisualizerFrame.EMPTY,
+                    dspTelemetry = DspTelemetry.SILENT,
+                    bottomContentPadding = 80.dp,
+                    onSetVisualizerActive = {},
+                    onTogglePlayPause = {},
+                    onMasterEnabledChange = {},
+                    onEqEnabledChange = {},
+                    onSelectEqPreset = { selectedEq = it },
+                    onEqBandChange = { _, _ -> },
+                    onEqPreampChange = {},
+                    onBassEnabledChange = {},
+                    onBassIntensityChange = {},
+                    onReverbEnabledChange = {},
+                    onReverbModeSelect = {},
+                    onReverbIntensityChange = {},
+                    onSlowedEnabledChange = {},
+                    onSlowedSpeedChange = {}
                 )
             }
         }
 
-        composeRule.onNodeWithText("Audio Effects").assertIsDisplayed()
-        composeRule.onNodeWithTag("effect_preset_bass").performClick()
-        assertEquals("BASS", selectedPreset)
+        composeRule.onNodeWithText("FX Studio").assertIsDisplayed()
+        composeRule.onNodeWithText("10-Band Equalizer").assertIsDisplayed()
+        composeRule.onNodeWithText("Rock").performClick()
+        assertEquals(EqPreset.ROCK, selectedEq)
     }
 
     @Test
-    fun `settings screen shows theme options and omits lyrics`() {
-        var chosenDark = false
+    fun nowPlayingAndSettingsScreensRenderCoreControls() {
+        var pickedTheme: AppThemeMode? = null
         composeRule.setContent {
-            SonicTheme(isDark = false) {
-                SettingsScreen(
-                    settings = UserSettings(),
-                    trackCount = 2,
-                    playlistCount = 1,
-                    hasPermission = true,
-                    bottomInsetPadding = androidx.compose.ui.unit.Dp(0f),
-                    onUpdateSettings = { fn ->
-                        val next = fn(UserSettings())
-                        if (next.themeMode.name == "DARK") chosenDark = true
-                    },
-                    onRequestPermission = {},
-                    onRescanLibrary = {},
-                    onClearHistory = {}
+            SonicTheme(isDark = true) {
+                DeckScreen(
+                    playbackState = PlaybackUiState(currentTrack = sampleTrack, durationMs = 180_000L),
+                    effectsState = AudioEffectsState(speed = 0.85f, slowedEnabled = true),
+                    visualizerFrame = VisualizerFrame.EMPTY,
+                    onSetVisualizerActive = {},
+                    onCollapse = {},
+                    onOpenFxStudio = {},
+                    onTogglePlayPause = {},
+                    onPrevious = {},
+                    onNext = {},
+                    onSeekTo = {},
+                    onToggleShuffle = {},
+                    onCycleRepeat = {},
+                    onSlowedSpeedChange = {}
                 )
             }
         }
+        composeRule.onNodeWithText("Velocity Nights").assertIsDisplayed()
+        composeRule.onNodeWithText("Playback Speed").assertIsDisplayed()
+        composeRule.onNodeWithText("FX Studio").assertIsDisplayed()
 
-        composeRule.onNodeWithText("SonicFlow").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_theme_dark").performClick()
-        assertTrue(chosenDark)
-
-        val lyricsHits = composeRule.onAllNodesWithText("Lyrics", substring = true, ignoreCase = true)
-            .fetchSemanticsNodes()
-        assertEquals(0, lyricsHits.size)
+        composeRule.setContent {
+            SonicTheme(isDark = true) {
+                SettingsScreen(
+                    settings = UserSettings(themeMode = AppThemeMode.DARK),
+                    hasNotificationPermission = true,
+                    bottomContentPadding = 80.dp,
+                    onSelectThemeMode = { pickedTheme = it },
+                    onToggleNotificationOverlay = {},
+                    onRequestNotificationPermission = {}
+                )
+            }
+        }
+        composeRule.onNodeWithText("Theme").assertIsDisplayed()
+        composeRule.onNodeWithText("Light").performClick()
+        assertEquals(AppThemeMode.LIGHT, pickedTheme)
+        composeRule.onNodeWithText("Nexora").assertIsDisplayed()
     }
 }

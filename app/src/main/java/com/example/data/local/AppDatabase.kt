@@ -7,11 +7,10 @@ import androidx.room.RoomDatabase
 
 @Database(
     entities = [
-        PlaylistEntity::class,
-        PlaylistTrackEntity::class,
-        RecentlyPlayedEntity::class
+        RecentlyPlayedEntity::class,
+        TrackPlayStatsEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -26,7 +25,7 @@ abstract class AppDatabase : RoomDatabase() {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     AppDatabase::class.java,
-                    "sonicflow.db"
+                    "nexora_music.db"
                 )
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()

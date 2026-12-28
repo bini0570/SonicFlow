@@ -1,17 +1,26 @@
 package com.example.ui
 
 import android.graphics.Bitmap
+import android.graphics.drawable.BitmapDrawable
+import android.net.Uri
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,95 +38,197 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.ImageLoader
+import android.graphics.Color as AndroidColor
 import coil.compose.AsyncImage
+import coil.imageLoader
 import coil.request.ImageRequest
-import coil.request.SuccessResult
-import com.example.R
+import coil.size.Scale
 import com.example.model.AudioTrack
 import com.example.model.formatDuration
-import com.example.ui.theme.BodyFont
-import com.example.ui.theme.DisplayFont
-import com.example.ui.theme.MonoFont
+import com.example.ui.theme.InterFont
 import com.example.ui.theme.SonicColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+fun Modifier.tactilePress(
+    enabled: Boolean = true,
+    pressedScale: Float = 0.965f,
+    onClick: () -> Unit
+): Modifier = composed {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed && enabled) pressedScale else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "tactileScale"
+    )
+    this
+        .graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        }
+        .clickable(
+            interactionSource = interactionSource,
+            indication = null,
+            enabled = enabled,
+            onClick = onClick
+        )
+}
+
+@OptIn(ExperimentalTextApi::class)
 @Composable
-fun HeroGradientCard(
-    modifier: Modifier = Modifier,
-    cornerRadius: Dp = 24.dp,
-    contentPadding: PaddingValues = PaddingValues(20.dp),
-    content: @Composable ColumnScope.() -> Unit
-) {
-    val palette = SonicColors
+fun CenteredNexoraBanner(modifier: Modifier = Modifier) {
+    val colors = SonicColors.current
+    val gradient = Brush.linearGradient(
+        colors = listOf(
+            colors.ink,
+            colors.primaryBright,
+            colors.ink
+        )
+    )
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .shadow(
-                elevation = if (palette.isDark) 0.dp else 10.dp,
-                shape = RoundedCornerShape(cornerRadius),
-                ambientColor = palette.heroStart.copy(alpha = 0.25f),
-                spotColor = palette.heroStart.copy(alpha = 0.25f)
-            )
-            .clip(RoundedCornerShape(cornerRadius))
-            .background(palette.heroBrush)
+            .padding(top = 12.dp, bottom = 6.dp),
+        contentAlignment = Alignment.Center
     ) {
-        // Decorative translucent emerald orbs matching reference hero cards
-        Canvas(modifier = Modifier.matchParentSize()) {
-            drawCircle(
-                color = Color.White.copy(alpha = 0.08f),
-                radius = size.minDimension * 0.72f,
-                center = Offset(size.width * 0.92f, size.height * 0.14f)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            BannerAccentTicks(color = colors.primaryBright, mirrored = false)
+            Text(
+                text = "NEXORA",
+                style = TextStyle(
+                    fontFamily = InterFont,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 24.sp,
+                    letterSpacing = 7.sp,
+                    brush = gradient
+                ),
+                maxLines = 1
             )
-            drawCircle(
-                color = Color.White.copy(alpha = 0.05f),
-                radius = size.minDimension * 0.48f,
-                center = Offset(size.width * 0.80f, size.height * 0.95f)
+            BannerAccentTicks(color = colors.primaryBright, mirrored = true)
+        }
+    }
+}
+
+@Composable
+private fun BannerAccentTicks(color: Color, mirrored: Boolean) {
+    Canvas(modifier = Modifier.size(width = 16.dp, height = 14.dp)) {
+        val heights = if (mirrored) floatArrayOf(0.85f, 0.52f, 0.28f) else floatArrayOf(0.28f, 0.52f, 0.85f)
+        val barWidth = 2.dp.toPx()
+        val gap = (size.width - barWidth * 3f) / 2f
+        heights.forEachIndexed { i, factor ->
+            val h = size.height * factor
+            val x = i * (barWidth + gap)
+            drawRoundRect(
+                color = color.copy(alpha = 0.45f + factor * 0.45f),
+                topLeft = Offset(x, (size.height - h) / 2f),
+                size = Size(barWidth, h),
+                cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
             )
         }
+    }
+}
+
+@Composable
+fun HeroGradientCard(
+    modifier: Modifier = Modifier,
+    cornerRadius: Dp = 26.dp,
+    contentPadding: PaddingValues = PaddingValues(18.dp),
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val colors = SonicColors.current
+    val brush = Brush.linearGradient(
+        colors = listOf(colors.heroStart, colors.heroMid, colors.heroEnd),
+        start = Offset(0f, 0f),
+        end = Offset(1000f, 700f)
+    )
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .border(
+                width = 1.dp,
+                color = colors.primaryBright.copy(alpha = 0.20f),
+                shape = RoundedCornerShape(cornerRadius)
+            ),
+        shape = RoundedCornerShape(cornerRadius),
+        color = Color.Transparent,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(brush)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(contentPadding),
+                content = content
+            )
+        }
+    }
+}
+
+@Composable
+fun CleanCard(
+    modifier: Modifier = Modifier,
+    cornerRadius: Dp = 22.dp,
+    containerColor: Color = SonicColors.current.surface,
+    borderColor: Color = SonicColors.current.line,
+    contentPadding: PaddingValues = PaddingValues(16.dp),
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(cornerRadius),
+        color = containerColor,
+        border = BorderStroke(1.dp, borderColor),
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -128,124 +239,29 @@ fun HeroGradientCard(
 }
 
 @Composable
-fun CleanCard(
-    modifier: Modifier = Modifier,
-    cornerRadius: Dp = 20.dp,
-    backgroundColor: Color = SonicColors.surface,
-    borderColor: Color = SonicColors.line,
-    onClick: (() -> Unit)? = null,
-    content: @Composable ColumnScope.() -> Unit
-) {
-    val shape = RoundedCornerShape(cornerRadius)
-    Surface(
-        modifier = modifier.let {
-            if (onClick != null) it.clip(shape).clickable(onClick = onClick) else it
-        },
-        shape = shape,
-        color = backgroundColor,
-        border = BorderStroke(1.dp, borderColor),
-        shadowElevation = if (SonicColors.isDark) 0.dp else 1.dp
-    ) {
-        Column(content = content)
-    }
-}
-
-@Composable
 fun SectionHeader(
     title: String,
-    actionLabel: String? = null,
-    onActionClick: (() -> Unit)? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    trailing: @Composable (() -> Unit)? = null
 ) {
-    val palette = SonicColors
+    val colors = SonicColors.current
     Row(
         modifier = modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
             text = title,
-            style = TextStyle(
-                fontFamily = DisplayFont,
-                fontWeight = FontWeight.Bold,
-                fontSize = 17.sp,
-                letterSpacing = (-0.2).sp
-            ),
-            color = palette.ink
-        )
-        if (actionLabel != null && onActionClick != null) {
-            Row(
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .clip(RoundedCornerShape(999.dp))
-                    .clickable(onClick = onActionClick)
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = actionLabel,
-                    style = TextStyle(
-                        fontFamily = BodyFont,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 13.sp
-                    ),
-                    color = palette.primary
-                )
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                    contentDescription = null,
-                    tint = palette.primary,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-fun QuickActionTile(
-    icon: ImageVector,
-    label: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    iconTint: Color = SonicColors.primary,
-    wellColor: Color = SonicColors.surfaceSoft
-) {
-    val palette = SonicColors
-    Column(
-        modifier = modifier
-            .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
-            .padding(vertical = 6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(54.dp)
-                .clip(RoundedCornerShape(18.dp))
-                .background(wellColor),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = iconTint,
-                modifier = Modifier.size(24.dp)
-            )
-        }
-        Text(
-            text = label,
-            style = TextStyle(
-                fontFamily = BodyFont,
-                fontWeight = FontWeight.Medium,
-                fontSize = 12.sp
-            ),
-            color = palette.inkSecondary,
+            style = MaterialTheme.typography.titleLarge,
+            color = colors.ink,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
         )
+        if (trailing != null) {
+            Spacer(modifier = Modifier.width(8.dp))
+            trailing()
+        }
     }
 }
 
@@ -256,35 +272,36 @@ fun FilterChipPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val palette = SonicColors
+    val colors = SonicColors.current
     val bg by animateColorAsState(
-        targetValue = if (selected) palette.primary else palette.surfaceMuted,
-        animationSpec = tween(180),
+        targetValue = if (selected) colors.primary else colors.surfaceMuted,
+        animationSpec = tween(200, easing = FastOutSlowInEasing),
         label = "pillBg"
     )
     val fg by animateColorAsState(
-        targetValue = if (selected) palette.onPrimary else palette.inkSecondary,
-        animationSpec = tween(180),
+        targetValue = if (selected) colors.onPrimary else colors.inkSecondary,
+        animationSpec = tween(200, easing = FastOutSlowInEasing),
         label = "pillFg"
     )
-    Box(
-        modifier = modifier
-            .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(999.dp))
-            .background(bg)
-            .clickable(role = Role.Tab, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        contentAlignment = Alignment.Center
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) colors.primaryBright.copy(alpha = 0.45f) else colors.line,
+        animationSpec = tween(200),
+        label = "pillBorder"
+    )
+    Surface(
+        modifier = modifier.tactilePress(onClick = onClick),
+        shape = CircleShape,
+        color = bg,
+        border = BorderStroke(1.dp, borderColor),
+        tonalElevation = 0.dp
     ) {
         Text(
             text = label,
-            style = TextStyle(
-                fontFamily = BodyFont,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 13.sp
-            ),
+            style = MaterialTheme.typography.labelLarge,
             color = fg,
-            maxLines = 1
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 15.dp, vertical = 9.dp)
         )
     }
 }
@@ -294,39 +311,34 @@ fun PrimaryPillButton(
     text: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    leadingIcon: ImageVector? = null,
-    containerColor: Color = SonicColors.primary,
-    contentColor: Color = SonicColors.onPrimary,
+    icon: ImageVector? = null,
     enabled: Boolean = true
 ) {
+    val colors = SonicColors.current
     Button(
         onClick = onClick,
         enabled = enabled,
-        shape = RoundedCornerShape(999.dp),
+        modifier = modifier.height(48.dp),
+        shape = CircleShape,
         colors = ButtonDefaults.buttonColors(
-            containerColor = containerColor,
-            contentColor = contentColor,
-            disabledContainerColor = SonicColors.surfaceMuted,
-            disabledContentColor = SonicColors.inkMuted
+            containerColor = colors.primary,
+            contentColor = colors.onPrimary,
+            disabledContainerColor = colors.surfaceMuted,
+            disabledContentColor = colors.inkMuted
         ),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
-        modifier = modifier.height(48.dp)
+        contentPadding = PaddingValues(horizontal = 20.dp)
     ) {
-        if (leadingIcon != null) {
+        if (icon != null) {
             Icon(
-                imageVector = leadingIcon,
+                imageVector = icon,
                 contentDescription = null,
                 modifier = Modifier.size(18.dp)
             )
-            Spacer(Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(8.dp))
         }
         Text(
             text = text,
-            style = TextStyle(
-                fontFamily = BodyFont,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 14.sp
-            ),
+            style = MaterialTheme.typography.labelLarge,
             maxLines = 1
         )
     }
@@ -334,298 +346,127 @@ fun PrimaryPillButton(
 
 @Composable
 fun ArtworkBox(
-    uriString: String?,
-    contentDescription: String?,
-    modifier: Modifier = Modifier,
+    artworkUri: Uri?,
+    size: Dp,
     cornerRadius: Dp = 14.dp,
-    fallbackIcon: ImageVector = Icons.Rounded.MusicNote
-) {
-    val palette = SonicColors
-    val context = LocalContext.current
-    val shape = RoundedCornerShape(cornerRadius)
-    Box(
-        modifier = modifier
-            .clip(shape)
-            .background(palette.surfaceSoft)
-            .border(1.dp, palette.line.copy(alpha = 0.7f), shape),
-        contentAlignment = Alignment.Center
-    ) {
-        if (!uriString.isNullOrBlank()) {
-            AsyncImage(
-                model = remember(uriString) {
-                    ImageRequest.Builder(context)
-                        .data(uriString)
-                        .crossfade(true)
-                        .size(512)
-                        .build()
-                },
-                contentDescription = contentDescription,
-                contentScale = ContentScale.Crop,
-                placeholder = painterResource(R.drawable.img_default_artwork),
-                error = painterResource(R.drawable.img_default_artwork),
-                modifier = Modifier.fillMaxSize()
-            )
-        } else {
-            Image(
-                painter = painterResource(R.drawable.img_default_artwork),
-                contentDescription = contentDescription,
-                contentScale = ContentScale.Crop,
-                alpha = 0.85f,
-                modifier = Modifier.fillMaxSize()
-            )
-            Icon(
-                imageVector = fallbackIcon,
-                contentDescription = null,
-                tint = Color.White.copy(alpha = 0.9f),
-                modifier = Modifier.size(20.dp)
-            )
-        }
-    }
-}
-
-@Composable
-fun StatusBadgePill(
-    text: String,
-    modifier: Modifier = Modifier,
-    bg: Color = SonicColors.primarySoft,
-    fg: Color = SonicColors.primary
-) {
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(999.dp))
-            .background(bg)
-            .padding(horizontal = 9.dp, vertical = 3.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = text,
-            style = TextStyle(
-                fontFamily = MonoFont,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 10.sp,
-                fontFeatureSettings = "tnum"
-            ),
-            color = fg,
-            maxLines = 1
-        )
-    }
-}
-
-@Composable
-fun MonoTag(
-    text: String,
-    modifier: Modifier = Modifier,
-    color: Color = SonicColors.inkMuted,
-    size: Int = 11
-) {
-    Text(
-        text = text,
-        style = TextStyle(
-            fontFamily = MonoFont,
-            fontWeight = FontWeight.Medium,
-            fontSize = size.sp,
-            fontFeatureSettings = "tnum"
-        ),
-        color = color,
-        maxLines = 1,
-        modifier = modifier
-    )
-}
-
-@Composable
-fun CleanDivider(
-    modifier: Modifier = Modifier,
-    color: Color = SonicColors.line
-) {
-    HorizontalDivider(modifier = modifier, thickness = 1.dp, color = color)
-}
-
-@Composable
-fun CleanSwitch(
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
+    isPlaying: Boolean = false,
+    contentDescription: String? = null,
     modifier: Modifier = Modifier
 ) {
-    val palette = SonicColors
-    val trackColor by animateColorAsState(
-        targetValue = if (checked) palette.primary else palette.surfaceMuted,
-        animationSpec = tween(180),
-        label = "swTrack"
-    )
-    val thumbOffset by animateDpAsState(
-        targetValue = if (checked) 22.dp else 3.dp,
-        animationSpec = tween(180),
-        label = "swThumb"
-    )
+    val colors = SonicColors.current
+    val context = LocalContext.current
+    val pxSize = with(LocalDensity.current) { size.roundToPx().coerceIn(64, 720) }
+    var imageLoaded by remember(artworkUri) { mutableStateOf(false) }
+
+    val imageRequest = remember(artworkUri, pxSize) {
+        artworkUri?.let { uri ->
+            ImageRequest.Builder(context)
+                .data(uri)
+                .size(pxSize, pxSize)
+                .scale(Scale.FILL)
+                .crossfade(true)
+                .build()
+        }
+    }
+
     Box(
         modifier = modifier
-            .minimumInteractiveComponentSize()
-            .clickable(role = Role.Switch) { onCheckedChange(!checked) }
-            .semantics { contentDescription = if (checked) "Enabled" else "Disabled" },
+            .size(size)
+            .clip(RoundedCornerShape(cornerRadius))
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(colors.surfaceMuted, colors.surfaceElevated)
+                )
+            )
+            .border(1.dp, colors.lineStrong.copy(alpha = 0.7f), RoundedCornerShape(cornerRadius)),
         contentAlignment = Alignment.Center
     ) {
-        Box(
-            modifier = Modifier
-                .width(46.dp)
-                .height(26.dp)
-                .clip(RoundedCornerShape(999.dp))
-                .background(trackColor)
-                .border(
-                    width = 1.dp,
-                    color = if (checked) palette.primary else palette.lineStrong,
-                    shape = RoundedCornerShape(999.dp)
-                ),
-            contentAlignment = Alignment.CenterStart
-        ) {
+        if (!imageLoaded) {
+            val iconSize = (size * 0.42f).coerceIn(18.dp, 72.dp)
             Box(
                 modifier = Modifier
-                    .offset(x = thumbOffset)
-                    .size(20.dp)
-                    .shadow(1.dp, CircleShape)
-                    .clip(CircleShape)
-                    .background(Color.White)
+                    .fillMaxSize()
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(
+                                colors.primary.copy(alpha = 0.22f),
+                                Color.Transparent
+                            )
+                        )
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.MusicNote,
+                    contentDescription = null,
+                    tint = colors.primaryBright.copy(alpha = 0.85f),
+                    modifier = Modifier.size(iconSize)
+                )
+            }
+        }
+
+        if (imageRequest != null) {
+            AsyncImage(
+                model = imageRequest,
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Crop,
+                onSuccess = { imageLoaded = true },
+                onError = { imageLoaded = false },
+                modifier = Modifier.fillMaxSize()
             )
+        }
+
+        if (isPlaying && size <= 76.dp) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.34f)),
+                contentAlignment = Alignment.Center
+            ) {
+                MiniEqualizerBars(color = colors.primaryBright)
+            }
         }
     }
 }
 
 @Composable
-fun EmeraldSlider(
-    value: Float,
-    onValueChange: (Float) -> Unit,
-    modifier: Modifier = Modifier,
-    valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
-    trackColor: Color = SonicColors.surfaceMuted,
-    activeColor: Color = SonicColors.primary,
-    thumbColor: Color = SonicColors.primary,
-    bipolar: Boolean = false
+fun MiniEqualizerBars(
+    color: Color,
+    modifier: Modifier = Modifier
 ) {
-    val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(1e-5f)
-    val fraction = ((value - valueRange.start) / span).coerceIn(0f, 1f)
-    var widthPx by remember { mutableFloatStateOf(1f) }
-    var dragFraction by remember { mutableFloatStateOf(fraction) }
-    var isDragging by remember { mutableStateOf(false) }
-
-    val displayFrac = if (isDragging) dragFraction else fraction
-
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(48.dp)
-            .onSizeChanged { widthPx = it.width.toFloat().coerceAtLeast(1f) }
-            .pointerInput(valueRange) {
-                detectTapGestures { offset ->
-                    val frac = (offset.x / widthPx).coerceIn(0f, 1f)
-                    onValueChange(valueRange.start + frac * span)
-                }
-            }
-            .pointerInput(valueRange) {
-                detectHorizontalDragGestures(
-                    onDragStart = { offset ->
-                        isDragging = true
-                        dragFraction = (offset.x / widthPx).coerceIn(0f, 1f)
-                        onValueChange(valueRange.start + dragFraction * span)
-                    },
-                    onDragEnd = { isDragging = false },
-                    onDragCancel = { isDragging = false },
-                    onHorizontalDrag = { change, _ ->
-                        change.consume()
-                        dragFraction = (change.position.x / widthPx).coerceIn(0f, 1f)
-                        onValueChange(valueRange.start + dragFraction * span)
-                    }
-                )
-            },
-        contentAlignment = Alignment.Center
-    ) {
-        Canvas(modifier = Modifier.fillMaxWidth().height(24.dp)) {
-            val cy = size.height / 2f
-            val thumbR = 9.dp.toPx()
-            val trackH = 6.dp.toPx()
-            val startX = thumbR
-            val endX = (size.width - thumbR).coerceAtLeast(startX + 1f)
-            val trackW = endX - startX
-
-            // Track background
-            drawLine(
-                color = trackColor,
-                start = Offset(startX, cy),
-                end = Offset(endX, cy),
-                strokeWidth = trackH,
-                cap = StrokeCap.Round
-            )
-
-            val x = startX + displayFrac * trackW
-            if (bipolar) {
-                val midX = startX + 0.5f * trackW
-                drawLine(
-                    color = activeColor,
-                    start = Offset(midX, cy),
-                    end = Offset(x, cy),
-                    strokeWidth = trackH,
-                    cap = StrokeCap.Round
-                )
-            } else {
-                drawLine(
-                    color = activeColor,
-                    start = Offset(startX, cy),
-                    end = Offset(x, cy),
-                    strokeWidth = trackH,
-                    cap = StrokeCap.Round
-                )
-            }
-
-            // Crisp thumb with white ring
-            drawCircle(color = Color.White, radius = thumbR + 1.5.dp.toPx(), center = Offset(x, cy))
-            drawCircle(color = thumbColor, radius = thumbR, center = Offset(x, cy))
-            drawCircle(color = Color.White, radius = 3.5.dp.toPx(), center = Offset(x, cy))
-        }
-    }
-}
-
-@Composable
-fun RingProgressBadge(
-    progress: Float,
-    label: String,
-    modifier: Modifier = Modifier,
-    size: Dp = 64.dp,
-    trackColor: Color = Color.White.copy(alpha = 0.22f),
-    arcColor: Color = Color.White
-) {
-    val clamped = progress.coerceIn(0f, 1f)
-    Box(modifier = modifier.size(size), contentAlignment = Alignment.Center) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val stroke = 6.dp.toPx()
-            val inset = stroke / 2f
-            val arcSize = Size(this.size.width - stroke, this.size.height - stroke)
-            drawArc(
-                color = trackColor,
-                startAngle = 0f,
-                sweepAngle = 360f,
-                useCenter = false,
-                topLeft = Offset(inset, inset),
-                size = arcSize,
-                style = Stroke(width = stroke, cap = StrokeCap.Round)
-            )
-            drawArc(
-                color = arcColor,
-                startAngle = -90f,
-                sweepAngle = 360f * clamped,
-                useCenter = false,
-                topLeft = Offset(inset, inset),
-                size = arcSize,
-                style = Stroke(width = stroke, cap = StrokeCap.Round)
+    val transition = rememberInfiniteTransition(label = "miniEq")
+    val b1 by transition.animateFloat(
+        initialValue = 0.25f,
+        targetValue = 0.95f,
+        animationSpec = infiniteRepeatable(tween(410, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "b1"
+    )
+    val b2 by transition.animateFloat(
+        initialValue = 0.92f,
+        targetValue = 0.22f,
+        animationSpec = infiniteRepeatable(tween(520, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "b2"
+    )
+    val b3 by transition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 0.88f,
+        animationSpec = infiniteRepeatable(tween(470, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "b3"
+    )
+    Canvas(modifier = modifier.size(18.dp, 14.dp)) {
+        val barWidth = 3.dp.toPx()
+        val gap = (size.width - barWidth * 3f) / 2f
+        val heights = floatArrayOf(b1, b2, b3)
+        heights.forEachIndexed { idx, frac ->
+            val barH = size.height * frac
+            val x = idx * (barWidth + gap)
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(x, size.height - barH),
+                size = Size(barWidth, barH),
+                cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
             )
         }
-        Text(
-            text = label,
-            style = TextStyle(
-                fontFamily = DisplayFont,
-                fontWeight = FontWeight.Bold,
-                fontSize = 14.sp
-            ),
-            color = arcColor,
-            maxLines = 1
-        )
     }
 }
 
@@ -634,157 +475,202 @@ fun CleanTrackRow(
     track: AudioTrack,
     isCurrent: Boolean,
     isPlaying: Boolean,
-    showQualityBadge: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    trailing: (@Composable () -> Unit)? = null
+    trailingBadge: String? = null
 ) {
-    val palette = SonicColors
-    Row(
+    val colors = SonicColors.current
+    val rowBg by animateColorAsState(
+        targetValue = if (isCurrent) colors.primarySoft else colors.surface,
+        animationSpec = tween(220),
+        label = "rowBg"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (isCurrent) colors.primary.copy(alpha = 0.48f) else colors.line,
+        animationSpec = tween(220),
+        label = "rowBorder"
+    )
+    Surface(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(if (isCurrent) palette.primarySoft.copy(alpha = 0.6f) else Color.Transparent)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+            .tactilePress(onClick = onClick),
+        shape = RoundedCornerShape(18.dp),
+        color = rowBg,
+        border = BorderStroke(1.dp, borderColor),
+        tonalElevation = 0.dp
     ) {
-        Box(modifier = Modifier.size(48.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             ArtworkBox(
-                uriString = track.artworkUriString,
-                contentDescription = track.title,
-                cornerRadius = 14.dp,
-                modifier = Modifier.fillMaxSize()
+                artworkUri = track.artworkUri,
+                size = 50.dp,
+                cornerRadius = 13.dp,
+                isPlaying = isCurrent && isPlaying,
+                contentDescription = track.title
             )
-            if (isCurrent) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(palette.heroStart.copy(alpha = if (isPlaying) 0.55f else 0.35f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.GraphicEq,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
-        }
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                text = track.title,
-                style = TextStyle(
-                    fontFamily = BodyFont,
-                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.SemiBold,
-                    fontSize = 14.sp
-                ),
-                color = if (isCurrent) palette.primary else palette.ink,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = track.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = if (isCurrent) colors.primaryBright else colors.ink,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = track.artist,
-                    style = TextStyle(
-                        fontFamily = BodyFont,
-                        fontWeight = FontWeight.Normal,
-                        fontSize = 12.sp
-                    ),
-                    color = palette.inkSecondary,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.inkSecondary,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false)
+                    overflow = TextOverflow.Ellipsis
                 )
-                if (showQualityBadge && track.isLossless) {
-                    StatusBadgePill(
-                        text = track.qualityBadge ?: "LOSSLESS",
-                        bg = palette.chipTealBg,
-                        fg = palette.chipTeal
-                    )
+            }
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(horizontalAlignment = Alignment.End) {
+                if (trailingBadge != null) {
+                    Surface(
+                        shape = CircleShape,
+                        color = colors.primary.copy(alpha = 0.14f)
+                    ) {
+                        Text(
+                            text = trailingBadge,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.primaryBright,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(3.dp))
                 }
+                Text(
+                    text = formatDuration(track.durationMs),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (isCurrent) colors.primaryBright else colors.inkMuted
+                )
             }
         }
-        if (trailing != null) {
-            trailing()
-        } else {
-            Text(
-                text = formatDuration(track.durationMs),
-                style = TextStyle(
-                    fontFamily = MonoFont,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 12.sp,
-                    fontFeatureSettings = "tnum"
-                ),
-                color = if (isCurrent) palette.primary else palette.inkMuted
-            )
-        }
     }
+}
+
+@Composable
+fun CleanSwitch(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = SonicColors.current
+    val trackColor by animateColorAsState(
+        targetValue = if (checked) colors.primary else colors.surfaceMuted,
+        animationSpec = tween(220),
+        label = "switchTrack"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (checked) colors.primaryBright.copy(alpha = 0.6f) else colors.lineStrong,
+        animationSpec = tween(220),
+        label = "switchBorder"
+    )
+    val thumbOffset by animateDpAsState(
+        targetValue = if (checked) 22.dp else 3.dp,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "switchThumb"
+    )
+    Box(
+        modifier = modifier
+            .size(width = 48.dp, height = 28.dp)
+            .clip(CircleShape)
+            .background(trackColor)
+            .border(1.dp, borderColor, CircleShape)
+            .clickable { onCheckedChange(!checked) },
+        contentAlignment = Alignment.CenterStart
+    ) {
+        Box(
+            modifier = Modifier
+                .offset(x = thumbOffset)
+                .size(21.dp)
+                .clip(CircleShape)
+                .background(if (checked) colors.onPrimary else colors.inkSecondary)
+        )
+    }
+}
+
+@Composable
+fun EmeraldSlider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    valueRange: ClosedFloatingPointRange<Float>,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    onValueChangeFinished: (() -> Unit)? = null
+) {
+    val colors = SonicColors.current
+    Slider(
+        value = value.coerceIn(valueRange.start, valueRange.endInclusive),
+        onValueChange = onValueChange,
+        onValueChangeFinished = onValueChangeFinished,
+        valueRange = valueRange,
+        enabled = enabled,
+        modifier = modifier,
+        colors = SliderDefaults.colors(
+            thumbColor = colors.primaryBright,
+            activeTrackColor = colors.primary,
+            inactiveTrackColor = colors.surfaceMuted,
+            disabledThumbColor = colors.inkMuted,
+            disabledActiveTrackColor = colors.inkMuted.copy(alpha = 0.4f),
+            disabledInactiveTrackColor = colors.surfaceMuted
+        )
+    )
 }
 
 @Composable
 fun EmptyStateCard(
     icon: ImageVector,
     title: String,
-    subtitle: String? = null,
+    subtitle: String,
+    modifier: Modifier = Modifier,
     actionLabel: String? = null,
-    onAction: (() -> Unit)? = null,
-    modifier: Modifier = Modifier
+    onAction: (() -> Unit)? = null
 ) {
-    val palette = SonicColors
-    CleanCard(modifier = modifier.fillMaxWidth()) {
+    val colors = SonicColors.current
+    CleanCard(modifier = modifier, contentPadding = PaddingValues(24.dp)) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 26.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Box(
                 modifier = Modifier
-                    .size(52.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(palette.primarySoft),
+                    .size(56.dp)
+                    .clip(CircleShape)
+                    .background(colors.primarySoft),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = palette.primary,
+                    tint = colors.primaryBright,
                     modifier = Modifier.size(26.dp)
                 )
             }
+            Spacer(modifier = Modifier.height(14.dp))
             Text(
                 text = title,
-                style = TextStyle(
-                    fontFamily = DisplayFont,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 16.sp
-                ),
-                color = palette.ink,
-                textAlign = TextAlign.Center
+                style = MaterialTheme.typography.titleLarge,
+                color = colors.ink
             )
-            if (!subtitle.isNullOrBlank()) {
-                Text(
-                    text = subtitle,
-                    style = TextStyle(
-                        fontFamily = BodyFont,
-                        fontWeight = FontWeight.Normal,
-                        fontSize = 13.sp,
-                        lineHeight = 18.sp
-                    ),
-                    color = palette.inkSecondary,
-                    textAlign = TextAlign.Center
-                )
-            }
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.inkSecondary
+            )
             if (actionLabel != null && onAction != null) {
-                Spacer(Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(18.dp))
                 PrimaryPillButton(text = actionLabel, onClick = onAction)
             }
         }
@@ -792,59 +678,87 @@ fun EmptyStateCard(
 }
 
 @Composable
-fun rememberDynamicAccent(artworkUri: String?, enabled: Boolean): Color? {
+fun rememberDynamicAccent(artworkUri: Uri?, defaultColor: Color): Color {
     val context = LocalContext.current
-    var extracted by remember(artworkUri, enabled) { mutableStateOf<Color?>(null) }
+    var extracted by remember { mutableStateOf<Color?>(null) }
 
-    LaunchedEffect(artworkUri, enabled) {
-        if (!enabled || artworkUri.isNullOrBlank()) {
+    LaunchedEffect(artworkUri) {
+        if (artworkUri == null) {
             extracted = null
             return@LaunchedEffect
         }
-        val color = withContext(Dispatchers.IO) {
+        val sampled = withContext(Dispatchers.IO) {
             runCatching {
-                val loader = ImageLoader(context)
-                val req = ImageRequest.Builder(context)
+                val request = ImageRequest.Builder(context)
                     .data(artworkUri)
-                    .size(48)
+                    .size(96, 96)
                     .allowHardware(false)
                     .build()
-                val res = loader.execute(req) as? SuccessResult ?: return@runCatching null
-                val bmp = (res.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
-                    ?: return@runCatching null
-                extractDominantVividColor(bmp)
+                val drawable = context.imageLoader.execute(request).drawable
+                val bitmap: Bitmap? = (drawable as? BitmapDrawable)?.bitmap
+                if (bitmap != null) {
+                    withContext(Dispatchers.Default) {
+                        extractVibrantColor(bitmap)
+                    }
+                } else {
+                    null
+                }
             }.getOrNull()
         }
-        extracted = color
+        extracted = sampled
     }
-    return extracted
+
+    val target = extracted ?: defaultColor
+    val animated by animateColorAsState(
+        targetValue = target,
+        animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing),
+        label = "dynamicAccent"
+    )
+    return animated
 }
 
-private fun extractDominantVividColor(bitmap: Bitmap): Color? {
-    var bestColor: Color? = null
-    var bestScore = -1f
+private fun extractVibrantColor(bitmap: Bitmap): Color? {
+    val w = bitmap.width
+    val h = bitmap.height
+    if (w <= 0 || h <= 0) return null
+    val stepX = (w / 12).coerceAtLeast(1)
+    val stepY = (h / 12).coerceAtLeast(1)
     val hsv = FloatArray(3)
-    val stepX = (bitmap.width / 12).coerceAtLeast(1)
-    val stepY = (bitmap.height / 12).coerceAtLeast(1)
+    var bestScore = -1f
+    var bestColor: Int? = null
+    var sumR = 0L
+    var sumG = 0L
+    var sumB = 0L
+    var count = 0
     var y = 0
-    while (y < bitmap.height) {
+    while (y < h) {
         var x = 0
-        while (x < bitmap.width) {
-            val pixel = bitmap.getPixel(x, y)
-            android.graphics.Color.colorToHSV(pixel, hsv)
-            val sat = hsv[1]
-            val value = hsv[2]
-            if (sat > 0.25f && value in 0.25f..0.85f) {
-                val score = sat * (1f - kotlin.math.abs(value - 0.52f))
-                if (score > bestScore) {
-                    bestScore = score
-                    val clampedV = value.coerceIn(0.35f, 0.72f)
-                    bestColor = Color(android.graphics.Color.HSVToColor(floatArrayOf(hsv[0], sat.coerceIn(0.45f, 0.85f), clampedV)))
+        while (x < w) {
+            val px = bitmap.getPixel(x, y)
+            if (AndroidColor.alpha(px) > 128) {
+                val r = AndroidColor.red(px)
+                val g = AndroidColor.green(px)
+                val b = AndroidColor.blue(px)
+                sumR += r
+                sumG += g
+                sumB += b
+                count++
+                AndroidColor.colorToHSV(px, hsv)
+                val sat = hsv[1]
+                val valB = hsv[2]
+                if (valB in 0.22f..0.95f && sat > 0.25f) {
+                    val score = sat * 1.6f + valB * 0.4f
+                    if (score > bestScore) {
+                        bestScore = score
+                        bestColor = px
+                    }
                 }
             }
             x += stepX
         }
         y += stepY
     }
-    return bestColor
+    if (bestColor != null) return Color(bestColor)
+    if (count == 0) return null
+    return Color(AndroidColor.rgb((sumR / count).toInt(), (sumG / count).toInt(), (sumB / count).toInt()))
 }

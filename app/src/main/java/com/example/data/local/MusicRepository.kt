@@ -1,62 +1,25 @@
 package com.example.data.local
 
 import com.example.model.AudioTrack
-import com.example.model.Playlist
+import com.example.model.MostPlayedTrack
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
 class MusicRepository(private val musicDao: MusicDao) {
 
-    val playlists: Flow<List<Playlist>> = musicDao.observePlaylistsWithTracks()
-        .map { list -> list.map { it.toDomain() } }
-
     val recentlyPlayed: Flow<List<AudioTrack>> = musicDao.observeRecentlyPlayed()
-        .map { list -> list.map { it.toAudioTrack() } }
-
-    suspend fun createPlaylist(name: String): Long {
-        val trimmed = name.trim()
-        if (trimmed.isEmpty()) return -1L
-        return musicDao.insertPlaylist(PlaylistEntity(name = trimmed))
-    }
-
-    suspend fun renamePlaylist(playlistId: Long, newName: String) {
-        val trimmed = newName.trim()
-        if (trimmed.isNotEmpty()) {
-            musicDao.renamePlaylist(playlistId, trimmed)
+        .map { list ->
+            list.filter { it.trackUri.isNotBlank() }.map { it.toAudioTrack() }
         }
-    }
 
-    suspend fun deletePlaylist(playlistId: Long) {
-        musicDao.deletePlaylist(playlistId)
-    }
+    val mostPlayed: Flow<List<MostPlayedTrack>> = musicDao.observeMostPlayed()
+        .map { list ->
+            list.filter { it.trackUri.isNotBlank() }.map { it.toMostPlayedTrack() }
+        }
 
-    suspend fun addTrackToPlaylist(playlistId: Long, track: AudioTrack) {
-        val nextPos = musicDao.getMaxTrackPosition(playlistId) + 1
-        musicDao.insertPlaylistTrack(
-            PlaylistTrackEntity(
-                playlistId = playlistId,
-                trackId = track.id,
-                trackUri = track.uriString,
-                title = track.title,
-                artist = track.artist,
-                album = track.album,
-                albumId = track.albumId,
-                durationMs = track.durationMs,
-                artworkUri = track.artworkUriString,
-                position = nextPos
-            )
-        )
-    }
-
-    suspend fun removeTrackFromPlaylist(playlistId: Long, index: Int) {
-        musicDao.removeTrackFromPlaylistAt(playlistId, index)
-    }
-
-    suspend fun moveTrackInPlaylist(playlistId: Long, fromIndex: Int, toIndex: Int) {
-        musicDao.moveTrackInPlaylist(playlistId, fromIndex, toIndex)
-    }
-
-    suspend fun recordRecentlyPlayed(track: AudioTrack) {
+    suspend fun recordTrackPlayed(track: AudioTrack) {
+        if (track.uriString.isBlank()) return
+        val now = System.currentTimeMillis()
         musicDao.upsertRecentlyPlayed(
             RecentlyPlayedEntity(
                 trackUri = track.uriString,
@@ -67,13 +30,20 @@ class MusicRepository(private val musicDao: MusicDao) {
                 albumId = track.albumId,
                 durationMs = track.durationMs,
                 artworkUri = track.artworkUriString,
-                playedAt = System.currentTimeMillis()
+                playedAt = now
             )
         )
         musicDao.trimRecentlyPlayed()
-    }
-
-    suspend fun clearRecentlyPlayed() {
-        musicDao.clearRecentlyPlayed()
+        musicDao.incrementPlayCount(
+            trackUri = track.uriString,
+            trackId = track.id,
+            title = track.title,
+            artist = track.artist,
+            album = track.album,
+            albumId = track.albumId,
+            durationMs = track.durationMs,
+            artworkUri = track.artworkUriString,
+            nowMs = now
+        )
     }
 }

@@ -1,6 +1,8 @@
 package com.example.model
 
+import android.net.Uri
 import androidx.compose.runtime.Immutable
+import java.util.Locale
 import kotlin.math.ln
 
 @Immutable
@@ -22,69 +24,12 @@ data class AudioTrack(
     val mimeType: String = "",
     val bitrateKbps: Int = 0
 ) {
-    val qualityBadge: String?
-        get() {
-            val mime = mimeType.lowercase()
-            val fmt = when {
-                mime.contains("flac") -> "FLAC"
-                mime.contains("wav") || mime.contains("x-wav") -> "WAV"
-                mime.contains("alac") -> "ALAC"
-                mime.contains("opus") -> "OPUS"
-                mime.contains("ogg") || mime.contains("vorbis") -> "OGG"
-                mime.contains("mp4") || mime.contains("m4a") || mime.contains("aac") -> "AAC"
-                mime.contains("mpeg") || mime.contains("mp3") -> "MP3"
-                else -> {
-                    val path = uriString.lowercase()
-                    when {
-                        path.endsWith(".flac") -> "FLAC"
-                        path.endsWith(".wav") -> "WAV"
-                        path.endsWith(".m4a") -> "AAC"
-                        path.endsWith(".opus") -> "OPUS"
-                        path.endsWith(".ogg") -> "OGG"
-                        path.endsWith(".mp3") -> "MP3"
-                        else -> null
-                    }
-                }
-            }
-            val effectiveBitrate = if (bitrateKbps > 0) {
-                bitrateKbps
-            } else if (sizeBytes > 0L && durationMs > 1000L) {
-                ((sizeBytes * 8L) / durationMs).toInt().takeIf { it in 32..3200 } ?: 0
-            } else 0
+    val uri: Uri
+        get() = Uri.parse(uriString)
 
-            return when {
-                fmt == "FLAC" || fmt == "WAV" || fmt == "ALAC" -> fmt
-                fmt != null && effectiveBitrate in 32..512 -> "$fmt • ${effectiveBitrate}k"
-                fmt != null -> fmt
-                else -> null
-            }
-        }
-
-    val isLossless: Boolean
-        get() {
-            val badge = qualityBadge ?: return false
-            return badge == "FLAC" || badge == "WAV" || badge == "ALAC"
-        }
+    val artworkUri: Uri?
+        get() = artworkUriString?.let(Uri::parse)
 }
-
-@Immutable
-data class AlbumGroup(
-    val id: Long,
-    val name: String,
-    val artist: String,
-    val artworkUriString: String?,
-    val tracks: List<AudioTrack>
-) {
-    val totalDurationMs: Long get() = tracks.sumOf { it.durationMs.coerceAtLeast(0L) }
-}
-
-@Immutable
-data class ArtistGroup(
-    val name: String,
-    val albumCount: Int,
-    val tracks: List<AudioTrack>,
-    val artworkUriString: String?
-)
 
 @Immutable
 data class FolderGroup(
@@ -92,45 +37,21 @@ data class FolderGroup(
     val name: String,
     val tracks: List<AudioTrack>,
     val artworkUriString: String?
-)
-
-@Immutable
-data class GenreGroup(
-    val name: String,
-    val tracks: List<AudioTrack>,
-    val artworkUriString: String?
-)
-
-@Immutable
-data class Playlist(
-    val id: Long,
-    val name: String,
-    val createdAt: Long,
-    val tracks: List<AudioTrack> = emptyList()
 ) {
-    val totalDurationMs: Long get() = tracks.sumOf { it.durationMs.coerceAtLeast(0L) }
+    val artworkUri: Uri?
+        get() = artworkUriString?.let(Uri::parse)
 }
 
-enum class LibrarySubTab(val label: String) {
-    SONGS("Songs"),
-    ALBUMS("Albums"),
-    ARTISTS("Artists"),
-    PLAYLISTS("Playlists"),
-    FOLDERS("Folders"),
-    GENRES("Genres")
-}
-
-enum class LibraryLayoutMode(val label: String) {
-    COMPACT_LIST("List"),
-    GRID("Grid"),
-    LARGE_ARTWORK("Large")
-}
+@Immutable
+data class MostPlayedTrack(
+    val track: AudioTrack,
+    val playCount: Int
+)
 
 enum class LibrarySortOption(val label: String) {
-    TITLE("Title"),
+    NAME("Name"),
     ARTIST("Artist"),
-    DURATION("Duration"),
-    RECENTLY_ADDED("Recent")
+    RECENTLY_ADDED("Recently Added")
 }
 
 enum class RepeatModeOption {
@@ -146,21 +67,9 @@ fun formatDuration(ms: Long): String {
     val minutes = (totalSec % 3600L) / 60L
     val seconds = totalSec % 60L
     return if (hours > 0L) {
-        String.format(java.util.Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+        String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
     } else {
-        String.format(java.util.Locale.US, "%d:%02d", minutes, seconds)
-    }
-}
-
-fun formatTotalDuration(ms: Long): String {
-    if (ms <= 0L) return "0 min"
-    val totalMin = (ms / 60_000L).coerceAtLeast(1L)
-    val hours = totalMin / 60L
-    val mins = totalMin % 60L
-    return when {
-        hours > 0L && mins > 0L -> "$hours hr $mins min"
-        hours > 0L -> "$hours hr"
-        else -> "$totalMin min"
+        String.format(Locale.US, "%d:%02d", minutes, seconds)
     }
 }
 
