@@ -72,24 +72,6 @@ interface MusicDao {
     @Query("DELETE FROM recently_played WHERE trackUri NOT IN (SELECT trackUri FROM recently_played ORDER BY playedAt DESC LIMIT 50)")
     suspend fun trimRecentlyPlayed()
 
-    @Query("SELECT * FROM track_lyrics WHERE trackUri = :trackUri LIMIT 1")
-    fun observeLyrics(trackUri: String): Flow<TrackLyricsEntity?>
-
-    @Query("SELECT * FROM track_lyrics WHERE trackUri = :trackUri LIMIT 1")
-    suspend fun getLyrics(trackUri: String): TrackLyricsEntity?
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertLyrics(entity: TrackLyricsEntity)
-
-    @Query("DELETE FROM track_lyrics WHERE trackUri = :trackUri")
-    suspend fun deleteLyrics(trackUri: String)
-
-    @Query("SELECT COUNT(*) FROM track_lyrics")
-    fun countCachedLyrics(): Flow<Int>
-
-    @Query("DELETE FROM track_lyrics")
-    suspend fun deleteAllLyrics()
-
-    @Query("SELECT COALESCE(SUM(LENGTH(rawLyrics)), 0) FROM track_lyrics")
-    suspend fun getTotalLyricsBytes(): Long
+    @Query("DELETE FROM recently_played")
+    suspend fun clearRecentlyPlayed()
 }

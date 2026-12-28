@@ -12,9 +12,6 @@ import com.example.audio.VelvetDspAudioProcessor
 import com.example.data.local.AppDatabase
 import com.example.data.local.MusicRepository
 import com.example.data.local.PreferencesRepository
-import com.example.data.remote.LrclibApi
-import com.example.data.remote.NetworkConnectivityMonitor
-import com.example.data.remote.OnlineLyricsRepository
 import com.example.data.scanner.LocalMusicScanner
 import com.example.model.AudioEffectsState
 import kotlinx.coroutines.CoroutineScope
@@ -35,15 +32,6 @@ class VelvetWaveApplication : Application(), ImageLoaderFactory {
     val musicRepository: MusicRepository by lazy { MusicRepository(database.musicDao()) }
     val preferencesRepository: PreferencesRepository by lazy { PreferencesRepository(this) }
     val localMusicScanner: LocalMusicScanner by lazy { LocalMusicScanner(this) }
-    val networkConnectivityMonitor: NetworkConnectivityMonitor by lazy { NetworkConnectivityMonitor(this) }
-    val lrclibApi: LrclibApi by lazy { LrclibApi.create(cacheDir = cacheDir, connectivity = networkConnectivityMonitor) }
-    val onlineLyricsRepository: OnlineLyricsRepository by lazy {
-        OnlineLyricsRepository(
-            api = lrclibApi,
-            musicRepository = musicRepository,
-            connectivity = networkConnectivityMonitor
-        )
-    }
 
     val playbackController: PlaybackController by lazy {
         PlaybackController(
@@ -59,17 +47,18 @@ class VelvetWaveApplication : Application(), ImageLoaderFactory {
         return ImageLoader.Builder(this)
             .memoryCache {
                 MemoryCache.Builder(this)
-                    .maxSizePercent(0.20)
+                    .maxSizePercent(0.18)
                     .build()
             }
             .diskCache {
                 DiskCache.Builder()
                     .directory(cacheDir.resolve("artwork_cache"))
-                    .maxSizeBytes(40L * 1024L * 1024L)
+                    .maxSizeBytes(48L * 1024L * 1024L)
                     .build()
             }
             .bitmapConfig(Bitmap.Config.RGB_565)
             .allowHardware(true)
+            .respectCacheHeaders(false)
             .crossfade(true)
             .build()
     }

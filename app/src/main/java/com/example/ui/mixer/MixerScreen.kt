@@ -1,116 +1,105 @@
 package com.example.ui.mixer
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Hearing
+import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.LinkOff
+import androidx.compose.material.icons.rounded.Radio
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Speaker
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.SurroundSound
+import androidx.compose.material.icons.rounded.Whatshot
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.AudioEffectPreset
 import com.example.model.AudioEffectsState
 import com.example.model.DspTelemetry
-import com.example.model.EQ_BAND_COUNT
 import com.example.model.EQ_BAND_LABELS
 import com.example.model.EqPreset
 import com.example.model.ReverbMode
-import com.example.ui.Hairline
-import com.example.ui.HardwareSlider
-import com.example.ui.HardwareSwitch
-import com.example.ui.MonoTag
-import com.example.ui.theme.AccentAmber
-import com.example.ui.theme.AccentEmerald
-import com.example.ui.theme.BoneInk
-import com.example.ui.theme.CarbonBg
-import com.example.ui.theme.CarbonLine
-import com.example.ui.theme.CarbonLineStrong
-import com.example.ui.theme.CarbonRaised
-import com.example.ui.theme.CarbonSurface
+import com.example.model.normalizeEqBands
+import com.example.ui.CleanCard
+import com.example.ui.CleanSwitch
+import com.example.ui.EmeraldSlider
+import com.example.ui.FilterChipPill
+import com.example.ui.HeroGradientCard
+import com.example.ui.StatusBadgePill
+import com.example.ui.theme.BodyFont
 import com.example.ui.theme.DisplayFont
 import com.example.ui.theme.MonoFont
-import com.example.ui.theme.PewterInk
-import com.example.ui.theme.SignalRed
-import com.example.ui.theme.SlateInk
+import com.example.ui.theme.SonicColors
+import java.util.Locale
 import kotlin.math.abs
-import kotlin.math.roundToInt
-
-private val OrderedPresets = listOf(
-    AudioEffectPreset.NORMAL to "NORMAL",
-    AudioEffectPreset.STUDIO to "STUDIO",
-    AudioEffectPreset.BASS to "BASS",
-    AudioEffectPreset.VOCAL to "VOCAL",
-    AudioEffectPreset.SLOW to "SLOW",
-    AudioEffectPreset.SUPER_SLOW to "SUPER",
-    AudioEffectPreset.NIGHTCORE to "NIGHTCORE",
-    AudioEffectPreset.LOFI to "LO-FI"
-)
-
-private val NamedEqPresets = listOf(
-    EqPreset.FLAT,
-    EqPreset.BASS,
-    EqPreset.VOCAL,
-    EqPreset.CLUB,
-    EqPreset.WARM,
-    EqPreset.CINEMATIC,
-    EqPreset.ACOUSTIC
-)
-
-private val SharpShape = RoundedCornerShape(3.dp)
 
 @Composable
 fun MixerScreen(
     effectsState: AudioEffectsState,
     telemetry: DspTelemetry,
+    bottomInsetPadding: Dp,
     onRegisterTelemetry: () -> Unit,
     onUnregisterTelemetry: () -> Unit,
     onApplyPreset: (AudioEffectPreset) -> Unit,
-    onToggleEq: (Boolean) -> Unit,
+    onResetEffects: () -> Unit,
+    onSetEqEnabled: (Boolean) -> Unit,
     onApplyEqPreset: (EqPreset) -> Unit,
     onSetEqBand: (Int, Float) -> Unit,
     onSetEqPreamp: (Float) -> Unit,
+    onSetSpeed: (Float) -> Unit,
+    onSetPitch: (Float) -> Unit,
+    onSetPitchLinked: (Boolean) -> Unit,
     onToggleBass: () -> Unit,
     onSetBass: (Float) -> Unit,
     onToggleWidener: () -> Unit,
@@ -120,635 +109,477 @@ fun MixerScreen(
     onToggleReverb: () -> Unit,
     onSetReverbMode: (ReverbMode) -> Unit,
     onSetReverb: (Float) -> Unit,
-    onSetSpeed: (Float) -> Unit,
-    onSetPitch: (Float) -> Unit,
-    onSetPitchLinked: (Boolean) -> Unit,
     onToggleLofi: () -> Unit,
     onSetLofi: (Float) -> Unit,
     onToggleHardcore: () -> Unit,
     onSetHardcore: (Float) -> Unit,
     onSetHardcoreDrive: (Float) -> Unit,
     onSetLimiter: (Boolean) -> Unit,
-    onReset: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = SonicColors
+    val bands = remember(effectsState.eqBandsDb) { normalizeEqBands(effectsState.eqBandsDb) }
+
     DisposableEffect(Unit) {
         onRegisterTelemetry()
         onDispose { onUnregisterTelemetry() }
     }
 
-    val haptic = LocalHapticFeedback.current
-    val eqBands = if (effectsState.eqBandsDb.size == EQ_BAND_COUNT) {
-        effectsState.eqBandsDb
-    } else {
-        List(EQ_BAND_COUNT) { i -> effectsState.eqBandsDb.getOrElse(i) { 0f } }
-    }
-
-    Column(
+    LazyColumn(
         modifier = modifier
             .fillMaxSize()
-            .background(CarbonBg)
-            .verticalScroll(rememberScrollState())
-            .padding(bottom = 96.dp)
+            .background(palette.bg),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = 12.dp,
+            bottom = bottomInsetPadding + 20.dp
+        ),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // 1. Top Hardware LED Meter Bar
-        HardwareLedMeterBar(
-            telemetry = telemetry,
-            onReset = {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onReset()
-            }
-        )
-
-        // 2. Preset Rail
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(CarbonBg)
-        ) {
-            items(OrderedPresets, key = { it.first.name }) { (preset, label) ->
-                MonoTag(
-                    text = label,
-                    active = effectsState.activePreset == preset,
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onApplyPreset(preset)
-                    }
-                )
-            }
-        }
-        Hairline()
-
-        // 3. 10-Band EQ Rack Module
-        EqRackModule(
-            enabled = effectsState.eqEnabled,
-            activePreset = effectsState.eqPreset,
-            bandsDb = eqBands,
-            preampDb = effectsState.eqPreampDb,
-            onToggleEq = onToggleEq,
-            onApplyEqPreset = onApplyEqPreset,
-            onSetEqBand = onSetEqBand,
-            onSetEqPreamp = onSetEqPreamp
-        )
-
-        Hairline()
-
-        // 4. Hardware DSP Effect Modules (ZERO descriptions)
-        Column(modifier = Modifier.fillMaxWidth().background(CarbonBg)) {
-            EffectSliderModule(
-                label = "BASS",
-                valueText = "${(effectsState.bassIntensity * 100).roundToInt()}%",
-                enabled = effectsState.bassBoostEnabled,
-                value = effectsState.bassIntensity,
-                onToggle = onToggleBass,
-                onValueChange = onSetBass
-            )
-            Hairline()
-
-            EffectSliderModule(
-                label = "WIDTH",
-                valueText = "${(effectsState.stereoWidth * 100).roundToInt()}%",
-                enabled = effectsState.stereoWidenerEnabled,
-                value = effectsState.stereoWidth,
-                valueRange = 0f..2f,
-                onToggle = onToggleWidener,
-                onValueChange = onSetWidth
-            )
-            Hairline()
-
-            EffectSliderModule(
-                label = "CLARITY",
-                valueText = "${(effectsState.clarityIntensity * 100).roundToInt()}%",
-                enabled = effectsState.clarityEnabled,
-                value = effectsState.clarityIntensity,
-                onToggle = onToggleClarity,
-                onValueChange = onSetClarity
-            )
-            Hairline()
-
-            // REVERB + 4 mode tags
-            ReverbModule(
-                enabled = effectsState.reverbEnabled,
-                mode = effectsState.reverbMode,
-                intensity = effectsState.reverbIntensity,
-                onToggle = onToggleReverb,
-                onSelectMode = onSetReverbMode,
-                onValueChange = onSetReverb
-            )
-            Hairline()
-
-            // SPEED + PITCH + LINK
-            SpeedPitchModule(
-                speed = effectsState.speed,
-                pitch = effectsState.pitch,
-                linked = effectsState.pitchLinkedToSpeed,
-                onSetSpeed = onSetSpeed,
-                onSetPitch = onSetPitch,
-                onSetLinked = onSetPitchLinked
-            )
-            Hairline()
-
-            EffectSliderModule(
-                label = "LO-FI",
-                valueText = "${(effectsState.lofiIntensity * 100).roundToInt()}%",
-                enabled = effectsState.lofiEnabled,
-                value = effectsState.lofiIntensity,
-                onToggle = onToggleLofi,
-                onValueChange = onSetLofi
-            )
-            Hairline()
-
-            // HARDCORE (INT + DRIVE)
-            HardcoreModule(
-                enabled = effectsState.hardcoreEnabled,
-                intensity = effectsState.hardcoreIntensity,
-                drive = effectsState.hardcoreDrive,
-                onToggle = onToggleHardcore,
-                onSetIntensity = onSetHardcore,
-                onSetDrive = onSetHardcoreDrive
-            )
-            Hairline()
-
-            // LIMITER
-            LimiterModule(
-                enabled = effectsState.limiterEnabled,
-                gainReductionDb = telemetry.gainReductionDb,
-                isClippingGuard = telemetry.isClippingGuardActive,
-                onToggle = onSetLimiter
-            )
-            Hairline()
-        }
-    }
-}
-
-@Composable
-private fun HardwareLedMeterBar(
-    telemetry: DspTelemetry,
-    onReset: () -> Unit
-) {
-    val leftAnim by animateFloatAsState(
-        targetValue = dbToNormalized(telemetry.peakLeftDb),
-        animationSpec = tween(durationMillis = 70),
-        label = "vu_l"
-    )
-    val rightAnim by animateFloatAsState(
-        targetValue = dbToNormalized(telemetry.peakRightDb),
-        animationSpec = tween(durationMillis = 70),
-        label = "vu_r"
-    )
-    val grActive = telemetry.isClippingGuardActive || telemetry.gainReductionDb < -0.2f
-    val rmsText = if (telemetry.rmsDb <= -59f) "--.-" else String.format("%.1f", telemetry.rmsDb)
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(CarbonSurface)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                LedStripRow(channel = "L", level = leftAnim)
-                LedStripRow(channel = "R", level = rightAnim)
-            }
-
-            Surface(
-                shape = SharpShape,
-                color = CarbonRaised,
-                border = BorderStroke(1.dp, CarbonLineStrong),
-                modifier = Modifier.clickable(onClick = onReset)
-            ) {
-                Text(
-                    text = "RESET",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontFamily = MonoFont,
-                        fontWeight = FontWeight.Bold
-                    ),
-                    color = BoneInk,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
-                )
-            }
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
+        // Header
+        item {
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(
-                    text = "RMS $rmsText dB",
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
-                    color = PewterInk
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(if (grActive) SignalRed else SlateInk.copy(alpha = 0.4f))
+                Column {
+                    Text(
+                        text = "Audio Effects",
+                        style = TextStyle(
+                            fontFamily = DisplayFont,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 24.sp,
+                            letterSpacing = (-0.5).sp
+                        ),
+                        color = palette.ink
                     )
                     Text(
-                        text = if (grActive) String.format("GR %.1f", telemetry.gainReductionDb) else "GR",
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
-                        color = if (grActive) SignalRed else SlateInk
+                        text = effectsState.activeSummaryTags().joinToString(" • "),
+                        style = TextStyle(fontFamily = BodyFont, fontSize = 12.sp),
+                        color = palette.inkSecondary,
+                        maxLines = 1
+                    )
+                }
+                IconButton(
+                    onClick = onResetEffects,
+                    modifier = Modifier.testTag("effects_reset_button")
+                ) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = "Reset effects", tint = palette.primary)
+                }
+            }
+        }
+
+        // Emerald Live DSP Telemetry Hero Card
+        item {
+            HeroGradientCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column {
+                        Text(
+                            text = "OUTPUT LEVEL",
+                            style = TextStyle(fontFamily = MonoFont, fontWeight = FontWeight.SemiBold, fontSize = 10.sp, letterSpacing = 1.sp),
+                            color = Color.White.copy(alpha = 0.78f)
+                        )
+                        Text(
+                            text = if (telemetry.rmsDb <= -59f) "Silent" else String.format(Locale.US, "%.1f dB", telemetry.rmsDb),
+                            style = TextStyle(fontFamily = DisplayFont, fontWeight = FontWeight.Bold, fontSize = 26.sp),
+                            color = Color.White
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(
+                                if (telemetry.isClippingGuardActive) Color(0xFFFFD54F).copy(alpha = 0.25f)
+                                else Color.White.copy(alpha = 0.16f)
+                            )
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = if (telemetry.gainReductionDb > 0.2f) {
+                                String.format(Locale.US, "GR -%.1f dB", telemetry.gainReductionDb)
+                            } else {
+                                "Clean Headroom"
+                            },
+                            style = TextStyle(fontFamily = MonoFont, fontWeight = FontWeight.SemiBold, fontSize = 11.sp),
+                            color = Color.White
+                        )
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+                HeroMeterBar(label = "L", db = telemetry.peakLeftDb)
+                Spacer(Modifier.height(8.dp))
+                HeroMeterBar(label = "R", db = telemetry.peakRightDb)
+            }
+        }
+
+        // Sound Presets Pill Strip
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                AudioEffectPreset.entries.forEach { preset ->
+                    FilterChipPill(
+                        label = preset.label,
+                        selected = effectsState.activePreset == preset,
+                        onClick = { onApplyPreset(preset) },
+                        modifier = Modifier.testTag("effect_preset_${preset.name.lowercase()}")
                     )
                 }
             }
-            Text(
-                text = "24-SEG",
-                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
-                color = SlateInk
-            )
+        }
+
+        // 10-Band Graphic Equalizer Card (with Finora-style smooth area curve!)
+        item {
+            CleanCard(cornerRadius = 22.dp) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(palette.surfaceSoft),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = palette.primary, modifier = Modifier.size(20.dp))
+                            }
+                            Column {
+                                Text(
+                                    text = "10-Band Equalizer",
+                                    style = TextStyle(fontFamily = DisplayFont, fontWeight = FontWeight.Bold, fontSize = 16.sp),
+                                    color = palette.ink
+                                )
+                                Text(
+                                    text = "${effectsState.eqPreset.label} • Preamp ${String.format(Locale.US, "%+.1f", effectsState.eqPreampDb)} dB",
+                                    style = TextStyle(fontFamily = BodyFont, fontSize = 12.sp),
+                                    color = palette.inkSecondary
+                                )
+                            }
+                        }
+                        CleanSwitch(
+                            checked = effectsState.eqEnabled,
+                            onCheckedChange = onSetEqEnabled,
+                            modifier = Modifier.testTag("eq_toggle_switch")
+                        )
+                    }
+
+                    // EQ Curve Area Preview (styled like Finora's investment curve)
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(74.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(palette.bg)
+                            .padding(horizontal = 8.dp, vertical = 10.dp)
+                    ) {
+                        val midY = size.height / 2f
+                        drawLine(
+                            color = palette.lineStrong,
+                            start = Offset(0f, midY),
+                            end = Offset(size.width, midY),
+                            strokeWidth = 1.dp.toPx()
+                        )
+                        val stepX = size.width / (bands.size - 1).coerceAtLeast(1)
+                        val points = bands.mapIndexed { idx, db ->
+                            val norm = ((db + 12f) / 24f).coerceIn(0f, 1f)
+                            Offset(idx * stepX, size.height * (1f - norm))
+                        }
+                        val linePath = Path().apply {
+                            moveTo(points.first().x, points.first().y)
+                            for (i in 1 until points.size) {
+                                val prev = points[i - 1]
+                                val cur = points[i]
+                                val cx = (prev.x + cur.x) / 2f
+                                cubicTo(cx, prev.y, cx, cur.y, cur.x, cur.y)
+                            }
+                        }
+                        val fillPath = Path().apply {
+                            addPath(linePath)
+                            lineTo(points.last().x, size.height)
+                            lineTo(points.first().x, size.height)
+                            close()
+                        }
+                        val curveColor = if (effectsState.eqEnabled) palette.primary else palette.inkMuted
+                        drawPath(
+                            path = fillPath,
+                            brush = Brush.verticalGradient(
+                                listOf(curveColor.copy(alpha = 0.25f), curveColor.copy(alpha = 0.02f))
+                            )
+                        )
+                        drawPath(
+                            path = linePath,
+                            color = curveColor,
+                            style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round)
+                        )
+                    }
+
+                    // 10 Vertical Rounded Faders
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        bands.forEachIndexed { idx, db ->
+                            VerticalEqFader(
+                                label = EQ_BAND_LABELS[idx],
+                                valueDb = db,
+                                active = effectsState.eqEnabled,
+                                onChange = { onSetEqBand(idx, it) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+
+                    // EQ Preset Chips
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        EqPreset.entries.filter { it != EqPreset.CUSTOM }.forEach { p ->
+                            FilterChipPill(
+                                label = p.label,
+                                selected = effectsState.eqEnabled && effectsState.eqPreset == p,
+                                onClick = { onApplyEqPreset(p) }
+                            )
+                        }
+                    }
+
+                    // Preamp Slider
+                    Column {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Preamp Gain", style = TextStyle(fontFamily = BodyFont, fontWeight = FontWeight.Medium, fontSize = 12.sp), color = palette.inkSecondary)
+                            Text(
+                                String.format(Locale.US, "%+.1f dB", effectsState.eqPreampDb),
+                                style = TextStyle(fontFamily = MonoFont, fontWeight = FontWeight.SemiBold, fontSize = 12.sp),
+                                color = palette.primary
+                            )
+                        }
+                        EmeraldSlider(
+                            value = effectsState.eqPreampDb,
+                            onValueChange = onSetEqPreamp,
+                            valueRange = -6f..6f,
+                            bipolar = true
+                        )
+                    }
+                }
+            }
+        }
+
+        // Speed & Pitch Card
+        item {
+            CleanCard(cornerRadius = 22.dp) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(palette.chipIndigoBg),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Rounded.Speed, contentDescription = null, tint = palette.chipIndigo, modifier = Modifier.size(20.dp))
+                            }
+                            Text("Speed & Pitch", style = TextStyle(fontFamily = DisplayFont, fontWeight = FontWeight.Bold, fontSize = 16.sp), color = palette.ink)
+                        }
+                        IconButton(onClick = { onSetPitchLinked(!effectsState.pitchLinkedToSpeed) }) {
+                            Icon(
+                                imageVector = if (effectsState.pitchLinkedToSpeed) Icons.Rounded.Link else Icons.Rounded.LinkOff,
+                                contentDescription = "Link pitch to speed",
+                                tint = if (effectsState.pitchLinkedToSpeed) palette.primary else palette.inkMuted
+                            )
+                        }
+                    }
+
+                    SliderValueHeader("Speed", String.format(Locale.US, "%.2fx", effectsState.speed))
+                    EmeraldSlider(value = effectsState.speed, onValueChange = onSetSpeed, valueRange = 0.50f..1.50f)
+
+                    SliderValueHeader("Pitch", String.format(Locale.US, "%.2fx", effectsState.pitch))
+                    EmeraldSlider(value = effectsState.pitch, onValueChange = onSetPitch, valueRange = 0.50f..1.50f)
+                }
+            }
+        }
+
+        // Spatial & Tone Modules
+        item {
+            EffectModuleCard(
+                icon = Icons.Rounded.Speaker,
+                iconTint = palette.chipCoral,
+                wellColor = palette.chipCoralBg,
+                title = "Bass Boost",
+                valueLabel = "${(effectsState.bassIntensity * 100).toInt()}%",
+                enabled = effectsState.bassBoostEnabled,
+                onToggle = { onToggleBass() }
+            ) {
+                EmeraldSlider(value = effectsState.bassIntensity, onValueChange = onSetBass, valueRange = 0f..1f)
+            }
+        }
+
+        item {
+            EffectModuleCard(
+                icon = Icons.Rounded.SurroundSound,
+                iconTint = palette.chipTeal,
+                wellColor = palette.chipTealBg,
+                title = "Stereo Width",
+                valueLabel = "${(effectsState.stereoWidth * 100).toInt()}%",
+                enabled = effectsState.stereoWidenerEnabled,
+                onToggle = { onToggleWidener() }
+            ) {
+                EmeraldSlider(value = effectsState.stereoWidth, onValueChange = onSetWidth, valueRange = 0f..2f)
+            }
+        }
+
+        item {
+            EffectModuleCard(
+                icon = Icons.Rounded.Hearing,
+                iconTint = palette.chipAmber,
+                wellColor = palette.chipAmberBg,
+                title = "Vocal Clarity",
+                valueLabel = "${(effectsState.clarityIntensity * 100).toInt()}%",
+                enabled = effectsState.clarityEnabled,
+                onToggle = { onToggleClarity() }
+            ) {
+                EmeraldSlider(value = effectsState.clarityIntensity, onValueChange = onSetClarity, valueRange = 0f..1f)
+            }
+        }
+
+        item {
+            EffectModuleCard(
+                icon = Icons.Rounded.Layers,
+                iconTint = palette.chipViolet,
+                wellColor = palette.chipVioletBg,
+                title = "Reverb",
+                valueLabel = "${effectsState.reverbMode.label} ${(effectsState.reverbIntensity * 100).toInt()}%",
+                enabled = effectsState.reverbEnabled,
+                onToggle = { onToggleReverb() }
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ReverbMode.entries.forEach { mode ->
+                        FilterChipPill(
+                            label = mode.label,
+                            selected = effectsState.reverbEnabled && effectsState.reverbMode == mode,
+                            onClick = { onSetReverbMode(mode) }
+                        )
+                    }
+                }
+                EmeraldSlider(value = effectsState.reverbIntensity, onValueChange = onSetReverb, valueRange = 0f..1f)
+            }
+        }
+
+        item {
+            EffectModuleCard(
+                icon = Icons.Rounded.Radio,
+                iconTint = palette.chipAmber,
+                wellColor = palette.chipAmberBg,
+                title = "Lo-Fi Tape",
+                valueLabel = "${(effectsState.lofiIntensity * 100).toInt()}%",
+                enabled = effectsState.lofiEnabled,
+                onToggle = { onToggleLofi() }
+            ) {
+                EmeraldSlider(value = effectsState.lofiIntensity, onValueChange = onSetLofi, valueRange = 0f..1f)
+            }
+        }
+
+        item {
+            EffectModuleCard(
+                icon = Icons.Rounded.Whatshot,
+                iconTint = palette.chipRose,
+                wellColor = palette.chipRoseBg,
+                title = "Hardcore Drive",
+                valueLabel = "${(effectsState.hardcoreIntensity * 100).toInt()}%",
+                enabled = effectsState.hardcoreEnabled,
+                onToggle = { onToggleHardcore() }
+            ) {
+                SliderValueHeader("Intensity", "${(effectsState.hardcoreIntensity * 100).toInt()}%")
+                EmeraldSlider(value = effectsState.hardcoreIntensity, onValueChange = onSetHardcore, valueRange = 0f..1f)
+                SliderValueHeader("Saturation Drive", "${(effectsState.hardcoreDrive * 100).toInt()}%")
+                EmeraldSlider(value = effectsState.hardcoreDrive, onValueChange = onSetHardcoreDrive, valueRange = 0f..1f)
+            }
+        }
+
+        // Safety Limiter Toggle Card
+        item {
+            CleanCard(cornerRadius = 20.dp) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.weight(1f)) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(palette.surfaceSoft),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.Shield, contentDescription = null, tint = palette.primary, modifier = Modifier.size(20.dp))
+                        }
+                        Text("Master Limiter", style = TextStyle(fontFamily = DisplayFont, fontWeight = FontWeight.Bold, fontSize = 15.sp), color = palette.ink)
+                    }
+                    CleanSwitch(checked = effectsState.limiterEnabled, onCheckedChange = onSetLimiter)
+                }
+            }
         }
     }
-    Hairline()
 }
 
 @Composable
-private fun LedStripRow(channel: String, level: Float) {
+private fun HeroMeterBar(label: String, db: Float) {
+    val fraction = ((db + 60f) / 60f).coerceIn(0f, 1f)
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Text(
-            text = channel,
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontFamily = MonoFont,
-                fontWeight = FontWeight.Bold
-            ),
-            color = PewterInk,
-            modifier = Modifier.width(10.dp)
+            text = label,
+            style = TextStyle(fontFamily = MonoFont, fontWeight = FontWeight.Bold, fontSize = 11.sp),
+            color = Color.White.copy(alpha = 0.85f),
+            modifier = Modifier.width(14.dp)
         )
-        Canvas(
+        Box(
             modifier = Modifier
                 .weight(1f)
                 .height(8.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(Color.White.copy(alpha = 0.2f))
         ) {
-            val segments = 24
-            val gap = 2.dp.toPx()
-            val segW = ((size.width - gap * (segments - 1)) / segments).coerceAtLeast(1f)
-            val litCount = (level.coerceIn(0f, 1f) * segments).roundToInt()
-
-            for (i in 0 until segments) {
-                val baseColor = when {
-                    i < 15 -> AccentEmerald
-                    i < 20 -> AccentAmber
-                    else -> SignalRed
-                }
-                val color = if (i < litCount) baseColor else CarbonLine
-                drawRect(
-                    color = color,
-                    topLeft = Offset(i * (segW + gap), 0f),
-                    size = Size(segW, size.height)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun EqRackModule(
-    enabled: Boolean,
-    activePreset: EqPreset,
-    bandsDb: List<Float>,
-    preampDb: Float,
-    onToggleEq: (Boolean) -> Unit,
-    onApplyEqPreset: (EqPreset) -> Unit,
-    onSetEqBand: (Int, Float) -> Unit,
-    onSetEqPreamp: (Float) -> Unit
-) {
-    val haptic = LocalHapticFeedback.current
-    val accent = MaterialTheme.colorScheme.primary
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(CarbonSurface)
-            .padding(horizontal = 12.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        // Header: EQ + Switch
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    text = "EQ",
-                    style = MaterialTheme.typography.titleLarge.copy(
-                        fontFamily = DisplayFont,
-                        fontWeight = FontWeight.Bold
-                    ),
-                    color = if (enabled) BoneInk else PewterInk
-                )
-                MonoTag(
-                    text = "10-BAND",
-                    active = false
-                )
-                if (activePreset == EqPreset.CUSTOM && enabled) {
-                    MonoTag(text = "CUSTOM", active = true)
-                }
-            }
-            HardwareSwitch(checked = enabled, onCheckedChange = onToggleEq)
-        }
-
-        // EQ Preset Chips
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            NamedEqPresets.forEach { preset ->
-                MonoTag(
-                    text = preset.label.uppercase(),
-                    active = enabled && activePreset == preset,
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onApplyEqPreset(preset)
-                    }
-                )
-            }
-        }
-
-        // Interactive Drag-to-Sculpt Curve Canvas
-        EqCurveCanvas(
-            bandsDb = bandsDb,
-            enabled = enabled,
-            accent = accent,
-            onSetBand = onSetEqBand
-        )
-
-        // 10 Vertical Fader Sliders
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(CarbonBg, SharpShape)
-                .border(1.dp, CarbonLine, SharpShape)
-                .padding(horizontal = 4.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            for (i in 0 until EQ_BAND_COUNT) {
-                VerticalEqFader(
-                    label = EQ_BAND_LABELS.getOrElse(i) { "$i" },
-                    db = bandsDb.getOrElse(i) { 0f },
-                    enabled = enabled,
-                    accent = accent,
-                    onValueChange = { onSetEqBand(i, it) },
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
-
-        // PREAMP Slider
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Text(
-                text = "PREAMP",
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontFamily = MonoFont,
-                    fontWeight = FontWeight.Bold
-                ),
-                color = if (enabled) BoneInk else SlateInk,
+            Box(
                 modifier = Modifier
-                    .width(56.dp)
-                    .clickable { onSetEqPreamp(0f) }
-            )
-            HardwareSlider(
-                value = preampDb,
-                onValueChange = onSetEqPreamp,
-                valueRange = -6f..6f,
-                accent = if (enabled) accent else SlateInk,
-                modifier = Modifier.weight(1f)
-            )
-            Text(
-                text = formatDb(preampDb),
-                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
-                color = if (enabled) BoneInk else SlateInk,
-                textAlign = TextAlign.End,
-                modifier = Modifier.width(48.dp)
+                    .fillMaxWidth(fraction)
+                    .height(8.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(if (fraction > 0.9f) Color(0xFFFFD54F) else Color.White)
             )
         }
-    }
-}
-
-@Composable
-private fun EqCurveCanvas(
-    bandsDb: List<Float>,
-    enabled: Boolean,
-    accent: Color,
-    onSetBand: (Int, Float) -> Unit
-) {
-    val currentOnSetBand by rememberUpdatedState(onSetBand)
-    val strokeColor = if (enabled) accent else SlateInk
-
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(142.dp)
-            .clip(SharpShape)
-            .background(CarbonBg)
-            .border(1.dp, if (enabled) CarbonLineStrong else CarbonLine, SharpShape)
-            .pointerInput(Unit) {
-                fun yToDb(y: Float): Float {
-                    val padY = 12.dp.toPx()
-                    val usable = (size.height - padY * 2f).coerceAtLeast(1f)
-                    val norm = ((y - padY) / usable).coerceIn(0f, 1f)
-                    return ((0.5f - norm) * 24f).coerceIn(-12f, 12f)
-                }
-
-                fun xToBandFloat(x: Float): Float {
-                    val padX = 14.dp.toPx()
-                    val usable = (size.width - padX * 2f).coerceAtLeast(1f)
-                    return (((x - padX) / usable) * (EQ_BAND_COUNT - 1)).coerceIn(0f, (EQ_BAND_COUNT - 1).toFloat())
-                }
-
-                detectTapGestures { offset ->
-                    val band = xToBandFloat(offset.x).roundToInt().coerceIn(0, EQ_BAND_COUNT - 1)
-                    currentOnSetBand(band, yToDb(offset.y))
-                }
-            }
-            .pointerInput(Unit) {
-                var lastBand = -1
-                var lastDb = 0f
-
-                fun yToDb(y: Float): Float {
-                    val padY = 12.dp.toPx()
-                    val usable = (size.height - padY * 2f).coerceAtLeast(1f)
-                    val norm = ((y - padY) / usable).coerceIn(0f, 1f)
-                    return ((0.5f - norm) * 24f).coerceIn(-12f, 12f)
-                }
-
-                fun xToBand(x: Float): Int {
-                    val padX = 14.dp.toPx()
-                    val usable = (size.width - padX * 2f).coerceAtLeast(1f)
-                    val frac = ((x - padX) / usable).coerceIn(0f, 1f)
-                    return (frac * (EQ_BAND_COUNT - 1)).roundToInt().coerceIn(0, EQ_BAND_COUNT - 1)
-                }
-
-                detectDragGestures(
-                    onDragStart = { start ->
-                        lastBand = xToBand(start.x)
-                        lastDb = yToDb(start.y)
-                        currentOnSetBand(lastBand, lastDb)
-                    },
-                    onDragEnd = { lastBand = -1 },
-                    onDragCancel = { lastBand = -1 },
-                    onDrag = { change, _ ->
-                        change.consume()
-                        val b = xToBand(change.position.x)
-                        val db = yToDb(change.position.y)
-                        if (lastBand in 0 until EQ_BAND_COUNT && abs(b - lastBand) > 1) {
-                            val step = if (b > lastBand) 1 else -1
-                            val steps = abs(b - lastBand)
-                            var cur = lastBand + step
-                            var i = 1
-                            while (i <= steps) {
-                                val t = i.toFloat() / steps.toFloat()
-                                currentOnSetBand(cur, lastDb + (db - lastDb) * t)
-                                cur += step
-                                i++
-                            }
-                        } else {
-                            currentOnSetBand(b, db)
-                        }
-                        lastBand = b
-                        lastDb = db
-                    }
-                )
-            }
-    ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val padX = 14.dp.toPx()
-            val padY = 12.dp.toPx()
-            val usableW = (size.width - padX * 2f).coerceAtLeast(1f)
-            val usableH = (size.height - padY * 2f).coerceAtLeast(1f)
-            val zeroY = padY + usableH * 0.5f
-
-            // Horizontal dB gridlines (+12, +6, 0, -6, -12)
-            for (step in 0..4) {
-                val gy = padY + usableH * (step / 4f)
-                val isZero = step == 2
-                drawLine(
-                    color = if (isZero) CarbonLineStrong else CarbonLine,
-                    start = Offset(0f, gy),
-                    end = Offset(size.width, gy),
-                    strokeWidth = if (isZero) 1.5.dp.toPx() else 1.dp.toPx()
-                )
-            }
-
-            // Vertical band gridlines
-            val points = List(EQ_BAND_COUNT) { i ->
-                val bx = padX + usableW * (i.toFloat() / (EQ_BAND_COUNT - 1))
-                val db = bandsDb.getOrElse(i) { 0f }.coerceIn(-12f, 12f)
-                val by = padY + usableH * (0.5f - db / 24f)
-                drawLine(
-                    color = CarbonLine.copy(alpha = 0.65f),
-                    start = Offset(bx, 0f),
-                    end = Offset(bx, size.height),
-                    strokeWidth = 1.dp.toPx()
-                )
-                Offset(bx, by)
-            }
-
-            // Smooth cubic curve path
-            val linePath = Path().apply {
-                moveTo(points.first().x, points.first().y)
-                for (i in 0 until points.lastIndex) {
-                    val p0 = points[i]
-                    val p1 = points[i + 1]
-                    val cx = (p0.x + p1.x) * 0.5f
-                    cubicTo(cx, p0.y, cx, p1.y, p1.x, p1.y)
-                }
-            }
-
-            // Flat subtle fill between curve and 0 dB baseline
-            val fillPath = Path().apply {
-                addPath(linePath)
-                lineTo(points.last().x, zeroY)
-                lineTo(points.first().x, zeroY)
-                close()
-            }
-            drawPath(
-                path = fillPath,
-                color = strokeColor.copy(alpha = if (enabled) 0.14f else 0.05f)
-            )
-
-            // Crisp curve glow underlay
-            if (enabled) {
-                drawPath(
-                    path = linePath,
-                    color = strokeColor.copy(alpha = 0.25f),
-                    style = Stroke(width = 6.dp.toPx(), cap = StrokeCap.Square)
-                )
-            }
-
-            // Main curve line
-            drawPath(
-                path = linePath,
-                color = strokeColor,
-                style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Square)
-            )
-
-            // Square node markers
-            val nodeSize = 6.dp.toPx()
-            points.forEach { pt ->
-                drawRect(
-                    color = if (enabled) BoneInk else PewterInk,
-                    topLeft = Offset(pt.x - nodeSize / 2f, pt.y - nodeSize / 2f),
-                    size = Size(nodeSize, nodeSize)
-                )
-                drawRect(
-                    color = strokeColor,
-                    topLeft = Offset(pt.x - nodeSize / 2f, pt.y - nodeSize / 2f),
-                    size = Size(nodeSize, nodeSize),
-                    style = Stroke(width = 1.dp.toPx())
-                )
-            }
-        }
-
-        // Minimal corner scale markers
         Text(
-            text = "+12",
-            style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont, fontSize = 8.sp),
-            color = SlateInk,
-            modifier = Modifier.align(Alignment.TopStart).padding(start = 4.dp, top = 2.dp)
-        )
-        Text(
-            text = "0",
-            style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont, fontSize = 8.sp),
-            color = PewterInk,
-            modifier = Modifier.align(Alignment.CenterStart).padding(start = 4.dp)
-        )
-        Text(
-            text = "-12",
-            style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont, fontSize = 8.sp),
-            color = SlateInk,
-            modifier = Modifier.align(Alignment.BottomStart).padding(start = 4.dp, bottom = 2.dp)
+            text = if (db <= -59f) "--" else "${db.toInt()}",
+            style = TextStyle(fontFamily = MonoFont, fontWeight = FontWeight.Medium, fontSize = 10.sp),
+            color = Color.White.copy(alpha = 0.85f),
+            modifier = Modifier.width(24.dp),
+            textAlign = TextAlign.End
         )
     }
 }
@@ -756,463 +587,123 @@ private fun EqCurveCanvas(
 @Composable
 private fun VerticalEqFader(
     label: String,
-    db: Float,
-    enabled: Boolean,
-    accent: Color,
-    onValueChange: (Float) -> Unit,
+    valueDb: Float,
+    active: Boolean,
+    onChange: (Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val currentOnValueChange by rememberUpdatedState(onValueChange)
-    val clamped = db.coerceIn(-12f, 12f)
-    val activeColor = if (enabled) accent else SlateInk
+    val palette = SonicColors
+    var heightPx by remember { mutableFloatStateOf(1f) }
+    val frac = ((valueDb + 12f) / 24f).coerceIn(0f, 1f)
 
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        Text(
-            text = formatShortDb(clamped),
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontFamily = MonoFont,
-                fontSize = 8.sp,
-                letterSpacing = 0.sp
-            ),
-            color = if (enabled && abs(clamped) >= 0.1f) BoneInk else SlateInk,
-            maxLines = 1
-        )
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(110.dp)
-                .pointerInput(Unit) {
-                    fun yToDb(y: Float): Float {
-                        val pad = 8.dp.toPx()
-                        val usable = (size.height - pad * 2f).coerceAtLeast(1f)
-                        val norm = ((y - pad) / usable).coerceIn(0f, 1f)
-                        return ((0.5f - norm) * 24f).coerceIn(-12f, 12f)
-                    }
-                    detectTapGestures(
-                        onTap = { currentOnValueChange(yToDb(it.y)) },
-                        onDoubleTap = { currentOnValueChange(0f) }
-                    )
-                }
-                .pointerInput(Unit) {
-                    fun yToDb(y: Float): Float {
-                        val pad = 8.dp.toPx()
-                        val usable = (size.height - pad * 2f).coerceAtLeast(1f)
-                        val norm = ((y - pad) / usable).coerceIn(0f, 1f)
-                        return ((0.5f - norm) * 24f).coerceIn(-12f, 12f)
-                    }
-                    detectDragGestures { change, _ ->
-                        change.consume()
-                        currentOnValueChange(yToDb(change.position.y))
-                    }
-                }
-        ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val cx = size.width / 2f
-                val pad = 8.dp.toPx()
-                val usable = (size.height - pad * 2f).coerceAtLeast(1f)
-                val zeroY = pad + usable * 0.5f
-                val valY = pad + usable * (0.5f - clamped / 24f)
-
-                // Recessed slot
-                val slotW = 3.dp.toPx()
-                drawRect(
-                    color = CarbonLineStrong,
-                    topLeft = Offset(cx - slotW / 2f, pad),
-                    size = Size(slotW, usable)
-                )
-
-                // Tick marks
-                for (t in 0..8) {
-                    val ty = pad + usable * (t / 8f)
-                    val major = t == 4 || t == 0 || t == 8
-                    val tw = if (major) 10.dp.toPx() else 6.dp.toPx()
-                    drawLine(
-                        color = if (t == 4) PewterInk else CarbonLine,
-                        start = Offset(cx - tw, ty),
-                        end = Offset(cx - slotW - 1.dp.toPx(), ty),
-                        strokeWidth = 1.dp.toPx()
-                    )
-                    drawLine(
-                        color = if (t == 4) PewterInk else CarbonLine,
-                        start = Offset(cx + slotW + 1.dp.toPx(), ty),
-                        end = Offset(cx + tw, ty),
-                        strokeWidth = 1.dp.toPx()
-                    )
-                }
-
-                // Active fill from 0 dB center to thumb
-                val topY = minOf(zeroY, valY)
-                val fillH = abs(zeroY - valY)
-                if (fillH > 0.5f) {
-                    drawRect(
-                        color = activeColor,
-                        topLeft = Offset(cx - slotW / 2f, topY),
-                        size = Size(slotW, fillH)
-                    )
-                }
-
-                // Machined fader cap
-                val capW = 16.dp.toPx()
-                val capH = 7.dp.toPx()
-                drawRect(
-                    color = if (enabled) BoneInk else PewterInk,
-                    topLeft = Offset(cx - capW / 2f, valY - capH / 2f),
-                    size = Size(capW, capH)
-                )
-            }
-        }
-
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontFamily = MonoFont,
-                fontSize = 9.sp,
-                letterSpacing = 0.sp
-            ),
-            color = if (enabled) PewterInk else SlateInk,
-            maxLines = 1
-        )
-    }
-}
-
-@Composable
-private fun EffectSliderModule(
-    label: String,
-    valueText: String,
-    enabled: Boolean,
-    value: Float,
-    onToggle: () -> Unit,
-    onValueChange: (Float) -> Unit,
-    valueRange: ClosedFloatingPointRange<Float> = 0f..1f
-) {
-    val accent = MaterialTheme.colorScheme.primary
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(if (enabled) CarbonSurface else CarbonBg)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelLarge.copy(fontFamily = MonoFont),
-                    color = if (enabled) BoneInk else PewterInk
-                )
-                Text(
-                    text = valueText,
-                    style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFont),
-                    color = if (enabled) accent else SlateInk
-                )
-            }
-            HardwareSwitch(
-                checked = enabled,
-                onCheckedChange = { onToggle() }
-            )
-        }
-        HardwareSlider(
-            value = value,
-            onValueChange = onValueChange,
-            valueRange = valueRange,
-            accent = if (enabled) accent else SlateInk
-        )
-    }
-}
-
-@Composable
-private fun ReverbModule(
-    enabled: Boolean,
-    mode: ReverbMode,
-    intensity: Float,
-    onToggle: () -> Unit,
-    onSelectMode: (ReverbMode) -> Unit,
-    onValueChange: (Float) -> Unit
-) {
-    val accent = MaterialTheme.colorScheme.primary
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(if (enabled) CarbonSurface else CarbonBg)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    text = "REVERB",
-                    style = MaterialTheme.typography.labelLarge.copy(fontFamily = MonoFont),
-                    color = if (enabled) BoneInk else PewterInk
-                )
-                Text(
-                    text = "${(intensity * 100).roundToInt()}%",
-                    style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFont),
-                    color = if (enabled) accent else SlateInk
-                )
-            }
-            HardwareSwitch(
-                checked = enabled,
-                onCheckedChange = { onToggle() }
-            )
-        }
-
-        Row(
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                .width(28.dp)
+                .height(118.dp)
+                .onSizeChanged { heightPx = it.height.toFloat().coerceAtLeast(1f) }
+                .pointerInput(Unit) {
+                    detectTapGestures { offset ->
+                        val nextFrac = (1f - offset.y / heightPx).coerceIn(0f, 1f)
+                        val db = nextFrac * 24f - 12f
+                        onChange(if (abs(db) < 0.6f) 0f else db)
+                    }
+                }
+                .pointerInput(Unit) {
+                    detectVerticalDragGestures { change, _ ->
+                        change.consume()
+                        val nextFrac = (1f - change.position.y / heightPx).coerceIn(0f, 1f)
+                        val db = nextFrac * 24f - 12f
+                        onChange(if (abs(db) < 0.6f) 0f else db)
+                    }
+                },
+            contentAlignment = Alignment.Center
         ) {
-            ReverbMode.entries.forEach { m ->
-                MonoTag(
-                    text = m.label.uppercase(),
-                    active = enabled && mode == m,
-                    onClick = { onSelectMode(m) }
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val trackW = 6.dp.toPx()
+                val x = (size.width - trackW) / 2f
+                drawRoundRect(
+                    color = palette.surfaceMuted,
+                    topLeft = Offset(x, 0f),
+                    size = Size(trackW, size.height),
+                    cornerRadius = CornerRadius(trackW / 2f, trackW / 2f)
                 )
+                val fillH = (size.height * frac).coerceAtLeast(trackW)
+                val color = if (active) palette.primary else palette.inkMuted.copy(alpha = 0.55f)
+                drawRoundRect(
+                    color = color,
+                    topLeft = Offset(x, size.height - fillH),
+                    size = Size(trackW, fillH),
+                    cornerRadius = CornerRadius(trackW / 2f, trackW / 2f)
+                )
+                val thumbY = (size.height * (1f - frac)).coerceIn(7.dp.toPx(), size.height - 7.dp.toPx())
+                drawCircle(color = Color.White, radius = 7.dp.toPx(), center = Offset(size.width / 2f, thumbY))
+                drawCircle(color = color, radius = 5.5.dp.toPx(), center = Offset(size.width / 2f, thumbY))
             }
         }
-
-        HardwareSlider(
-            value = intensity,
-            onValueChange = onValueChange,
-            valueRange = 0f..1f,
-            accent = if (enabled) accent else SlateInk
+        Text(
+            text = label,
+            style = TextStyle(fontFamily = MonoFont, fontWeight = FontWeight.Medium, fontSize = 9.sp),
+            color = palette.inkMuted,
+            maxLines = 1
         )
     }
 }
 
 @Composable
-private fun SpeedPitchModule(
-    speed: Float,
-    pitch: Float,
-    linked: Boolean,
-    onSetSpeed: (Float) -> Unit,
-    onSetPitch: (Float) -> Unit,
-    onSetLinked: (Boolean) -> Unit
-) {
-    val accent = MaterialTheme.colorScheme.primary
-    val activeSpeed = abs(speed - 1.0f) >= 0.015f
-    val activePitch = abs(pitch - 1.0f) >= 0.015f
+private fun SliderValueHeader(label: String, value: String) {
+    val palette = SonicColors
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(label, style = TextStyle(fontFamily = BodyFont, fontWeight = FontWeight.Medium, fontSize = 12.sp), color = palette.inkSecondary)
+        Text(value, style = TextStyle(fontFamily = MonoFont, fontWeight = FontWeight.SemiBold, fontSize = 12.sp), color = palette.primary)
+    }
+}
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(if (activeSpeed || activePitch) CarbonSurface else CarbonBg)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        // SPEED
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+@Composable
+private fun EffectModuleCard(
+    icon: ImageVector,
+    iconTint: Color,
+    wellColor: Color,
+    title: String,
+    valueLabel: String,
+    enabled: Boolean,
+    onToggle: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    val palette = SonicColors
+    CleanCard(cornerRadius = 20.dp) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.clickable { onSetSpeed(1.0f) }
-                ) {
-                    Text(
-                        text = "SPEED",
-                        style = MaterialTheme.typography.labelLarge.copy(fontFamily = MonoFont),
-                        color = if (activeSpeed) BoneInk else PewterInk
-                    )
-                    Text(
-                        text = String.format("%.2fX", speed),
-                        style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFont),
-                        color = if (activeSpeed) accent else SlateInk
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(wellColor),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(20.dp))
+                    }
+                    Column {
+                        Text(title, style = TextStyle(fontFamily = DisplayFont, fontWeight = FontWeight.Bold, fontSize = 15.sp), color = palette.ink)
+                        StatusBadgePill(
+                            text = if (enabled) valueLabel else "Off",
+                            bg = if (enabled) palette.primarySoft else palette.surfaceMuted,
+                            fg = if (enabled) palette.primary else palette.inkMuted
+                        )
+                    }
                 }
-                MonoTag(
-                    text = "LINK",
-                    active = linked,
-                    onClick = { onSetLinked(!linked) }
-                )
+                CleanSwitch(checked = enabled, onCheckedChange = { onToggle() })
             }
-            HardwareSlider(
-                value = speed,
-                onValueChange = onSetSpeed,
-                valueRange = 0.50f..1.50f,
-                accent = if (activeSpeed) accent else SlateInk
-            )
-        }
-
-        // PITCH
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.clickable { onSetPitch(1.0f) }
-            ) {
-                Text(
-                    text = "PITCH",
-                    style = MaterialTheme.typography.labelLarge.copy(fontFamily = MonoFont),
-                    color = if (activePitch) BoneInk else PewterInk
-                )
-                Text(
-                    text = String.format("%.2fX", pitch),
-                    style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFont),
-                    color = if (activePitch) accent else SlateInk
-                )
-            }
-            HardwareSlider(
-                value = pitch,
-                onValueChange = onSetPitch,
-                valueRange = 0.50f..1.50f,
-                accent = if (activePitch) accent else SlateInk
-            )
+            content()
         }
     }
 }
-
-@Composable
-private fun HardcoreModule(
-    enabled: Boolean,
-    intensity: Float,
-    drive: Float,
-    onToggle: () -> Unit,
-    onSetIntensity: (Float) -> Unit,
-    onSetDrive: (Float) -> Unit
-) {
-    val accent = MaterialTheme.colorScheme.primary
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(if (enabled) CarbonSurface else CarbonBg)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = "HARDCORE",
-                style = MaterialTheme.typography.labelLarge.copy(fontFamily = MonoFont),
-                color = if (enabled) BoneInk else PewterInk
-            )
-            HardwareSwitch(
-                checked = enabled,
-                onCheckedChange = { onToggle() }
-            )
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Text(
-                text = "INT",
-                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
-                color = if (enabled) PewterInk else SlateInk,
-                modifier = Modifier.width(38.dp)
-            )
-            HardwareSlider(
-                value = intensity,
-                onValueChange = onSetIntensity,
-                valueRange = 0f..1f,
-                accent = if (enabled) accent else SlateInk,
-                modifier = Modifier.weight(1f)
-            )
-            Text(
-                text = "${(intensity * 100).roundToInt()}%",
-                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
-                color = if (enabled) accent else SlateInk,
-                textAlign = TextAlign.End,
-                modifier = Modifier.width(36.dp)
-            )
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Text(
-                text = "DRIVE",
-                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
-                color = if (enabled) PewterInk else SlateInk,
-                modifier = Modifier.width(38.dp)
-            )
-            HardwareSlider(
-                value = drive,
-                onValueChange = onSetDrive,
-                valueRange = 0f..1f,
-                accent = if (enabled) SignalRed else SlateInk,
-                modifier = Modifier.weight(1f)
-            )
-            Text(
-                text = "${(drive * 100).roundToInt()}%",
-                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
-                color = if (enabled) SignalRed else SlateInk,
-                textAlign = TextAlign.End,
-                modifier = Modifier.width(36.dp)
-            )
-        }
-    }
-}
-
-@Composable
-private fun LimiterModule(
-    enabled: Boolean,
-    gainReductionDb: Float,
-    isClippingGuard: Boolean,
-    onToggle: (Boolean) -> Unit
-) {
-    val grActive = isClippingGuard || gainReductionDb < -0.2f
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(if (enabled) CarbonSurface else CarbonBg)
-            .padding(horizontal = 12.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Text(
-                text = "LIMITER",
-                style = MaterialTheme.typography.labelLarge.copy(fontFamily = MonoFont),
-                color = if (enabled) BoneInk else PewterInk
-            )
-            MonoTag(
-                text = if (grActive) String.format("GR %.1f", gainReductionDb) else if (enabled) "ON" else "OFF",
-                active = grActive,
-                accent = if (grActive) SignalRed else MaterialTheme.colorScheme.primary
-            )
-        }
-        HardwareSwitch(checked = enabled, onCheckedChange = onToggle)
-    }
-}
-
-private fun dbToNormalized(db: Float): Float =
-    ((db + 60f) / 60f).coerceIn(0f, 1f)
-
-private fun formatDb(db: Float): String =
-    if (abs(db) < 0.05f) "0.0dB" else String.format("%+.1fdB", db)
-
-private fun formatShortDb(db: Float): String =
-    if (abs(db) < 0.05f) "0.0" else String.format("%+.1f", db)

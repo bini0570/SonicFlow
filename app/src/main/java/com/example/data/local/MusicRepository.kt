@@ -73,41 +73,7 @@ class MusicRepository(private val musicDao: MusicDao) {
         musicDao.trimRecentlyPlayed()
     }
 
-    fun observeTrackLyrics(trackUri: String): Flow<TrackLyricsEntity?> =
-        musicDao.observeLyrics(trackUri)
-
-    suspend fun getTrackLyrics(trackUri: String): TrackLyricsEntity? =
-        musicDao.getLyrics(trackUri)
-
-    suspend fun saveTrackLyrics(trackUri: String, rawLyrics: String, offsetMs: Long) {
-        musicDao.upsertLyrics(
-            TrackLyricsEntity(
-                trackUri = trackUri,
-                rawLyrics = rawLyrics,
-                offsetMs = offsetMs,
-                updatedAt = System.currentTimeMillis()
-            )
-        )
+    suspend fun clearRecentlyPlayed() {
+        musicDao.clearRecentlyPlayed()
     }
-
-    suspend fun updateLyricsOffset(trackUri: String, offsetMs: Long) {
-        val existing = musicDao.getLyrics(trackUri)
-        if (existing != null) {
-            musicDao.upsertLyrics(existing.copy(offsetMs = offsetMs, updatedAt = System.currentTimeMillis()))
-        }
-    }
-
-    suspend fun deleteTrackLyrics(trackUri: String) {
-        musicDao.deleteLyrics(trackUri)
-    }
-
-    fun countCachedLyrics(): Flow<Int> =
-        musicDao.countCachedLyrics()
-
-    suspend fun deleteAllLyrics() {
-        musicDao.deleteAllLyrics()
-    }
-
-    suspend fun getTotalLyricsBytes(): Long =
-        musicDao.getTotalLyricsBytes()
 }

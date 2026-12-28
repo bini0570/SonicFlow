@@ -92,11 +92,3 @@ data class RecentlyPlayedEntity(
         artworkUriString = artworkUri
     )
 }
-
-@Entity(tableName = "track_lyrics")
-data class TrackLyricsEntity(
-    @PrimaryKey val trackUri: String,
-    val rawLyrics: String,
-    val offsetMs: Long = 0L,
-    val updatedAt: Long = System.currentTimeMillis()
-)

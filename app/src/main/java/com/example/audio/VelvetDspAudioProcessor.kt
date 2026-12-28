@@ -978,6 +978,9 @@ class VelvetDspAudioProcessor : BaseAudioProcessor() {
             right = right.coerceIn(-1f, 1f)
         }
 
+        if (!left.isFinite()) left = 0f
+        if (!right.isFinite()) right = 0f
+
         // 9. Accumulate real-time post-DSP telemetry
         val absL = abs(left)
         val absR = abs(right)

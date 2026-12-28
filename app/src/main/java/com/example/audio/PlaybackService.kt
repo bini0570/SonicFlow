@@ -1,18 +1,11 @@
 package com.example.audio
 
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
-import android.os.Bundle
 import android.os.Handler
 import androidx.annotation.OptIn
-import androidx.core.app.NotificationCompat
-import androidx.core.app.NotificationManagerCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -30,15 +23,12 @@ import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.DefaultExtractorsFactory
-import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
-import androidx.media3.session.MediaNotification
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.example.MainActivity
 import com.example.R
 import com.example.VelvetWaveApplication
-import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
@@ -46,19 +36,15 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaSessionService() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var mediaSession: MediaSession? = null
-    private lateinit var player: ExoPlayer
-    private lateinit var overlayAwareNotificationProvider: OverlayAwareMediaNotificationProvider
+    private var player: ExoPlayer? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -68,7 +54,7 @@ class PlaybackService : MediaSessionService() {
 
         val renderersFactory = object : DefaultRenderersFactory(this) {
             init {
-                setEnableFloatOutput(true)
+                setEnableDecoderFallback(true)
             }
 
             override fun buildAudioSink(
@@ -76,8 +62,10 @@ class PlaybackService : MediaSessionService() {
                 enableFloatOutput: Boolean,
                 enableAudioOutputPlaybackParams: Boolean
             ): AudioSink {
+                // Keep PCM 16-bit output for universal SonicAudioProcessor + DSP stability
+                // across all Android OEM decoders and avoid float format-flip SIGSEGVs.
                 return DefaultAudioSink.Builder(context)
-                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableFloatOutput(false)
                     .setEnableAudioTrackPlaybackParams(false)
                     .setAudioProcessorChain(VelvetAudioProcessorChain(dspProcessor))
                     .build()
@@ -97,7 +85,7 @@ class PlaybackService : MediaSessionService() {
                     context,
                     extensionRendererMode,
                     mediaCodecSelector,
-                    enableDecoderFallback,
+                    true,
                     audioSink,
                     eventHandler,
                     eventListener,
@@ -106,7 +94,6 @@ class PlaybackService : MediaSessionService() {
             }
         }
 
-        // Local file and MediaStore/SAF content:// audio source configuration
         val localDataSourceFactory = DefaultDataSource.Factory(this)
         val extractorsFactory = DefaultExtractorsFactory()
             .setConstantBitrateSeekingEnabled(true)
@@ -120,7 +107,7 @@ class PlaybackService : MediaSessionService() {
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
 
-        player = ExoPlayer.Builder(this, renderersFactory)
+        val exoPlayer = ExoPlayer.Builder(this, renderersFactory)
             .setMediaSourceFactory(localMediaSourceFactory)
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
@@ -128,9 +115,11 @@ class PlaybackService : MediaSessionService() {
             .build()
 
         val currentEffects = app.currentEffectsState.value
-        val speed = currentEffects.effectiveSpeed
-        val pitch = currentEffects.effectivePitch
-        player.playbackParameters = PlaybackParameters(speed, pitch)
+        exoPlayer.playbackParameters = PlaybackParameters(
+            currentEffects.effectiveSpeed.coerceIn(0.50f, 1.50f),
+            currentEffects.effectivePitch.coerceIn(0.50f, 1.50f)
+        )
+        player = exoPlayer
 
         val launchIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -142,42 +131,21 @@ class PlaybackService : MediaSessionService() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val session = MediaSession.Builder(this, player)
+        val session = MediaSession.Builder(this, exoPlayer)
             .setSessionActivity(sessionActivityPendingIntent)
-            .setCallback(VelvetMediaSessionCallback(app))
+            .setCallback(SonicMediaSessionCallback(app))
             .build()
         mediaSession = session
         addSession(session)
 
-        val defaultProvider = DefaultMediaNotificationProvider.Builder(this)
+        val notificationProvider = DefaultMediaNotificationProvider.Builder(this)
+            .setChannelId(MEDIA_CHANNEL_ID)
+            .setChannelName(R.string.media_notification_channel_name)
             .build()
             .apply {
                 setSmallIcon(R.drawable.ic_music_notification)
             }
-        overlayAwareNotificationProvider = OverlayAwareMediaNotificationProvider(this, defaultProvider)
-        setMediaNotificationProvider(overlayAwareNotificationProvider)
-
-        serviceScope.launch {
-            app.preferencesRepository.userSettings
-                .map { it.notificationOverlayEnabled }
-                .distinctUntilChanged()
-                .collect { enabled ->
-                    overlayAwareNotificationProvider.overlayEnabled = enabled
-                    withContext(Dispatchers.Main) {
-                        val activeSession = mediaSession ?: return@withContext
-                        if (!enabled && !player.playWhenReady) {
-                            runCatching {
-                                NotificationManagerCompat.from(this@PlaybackService)
-                                    .cancel(DefaultMediaNotificationProvider.DEFAULT_NOTIFICATION_ID)
-                            }
-                        } else if (player.mediaItemCount > 0) {
-                            runCatching {
-                                onUpdateNotification(activeSession, player.playWhenReady)
-                            }
-                        }
-                    }
-                }
-        }
+        setMediaNotificationProvider(notificationProvider)
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
@@ -186,98 +154,29 @@ class PlaybackService : MediaSessionService() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         val currentPlayer = mediaSession?.player
-        if (currentPlayer == null || !currentPlayer.playWhenReady || currentPlayer.mediaItemCount == 0 ||
+        if (currentPlayer == null ||
+            !currentPlayer.playWhenReady ||
+            currentPlayer.mediaItemCount == 0 ||
             currentPlayer.playbackState == Player.STATE_ENDED
         ) {
-            stopSelf()
+            pauseAllPlayersAndStopSelf()
         }
     }
 
     override fun onDestroy() {
         serviceScope.cancel()
         mediaSession?.run {
-            player.release()
             release()
             mediaSession = null
+        }
+        player?.run {
+            release()
+            player = null
         }
         super.onDestroy()
     }
 
-    private class OverlayAwareMediaNotificationProvider(
-        private val context: Context,
-        private val delegate: DefaultMediaNotificationProvider
-    ) : MediaNotification.Provider {
-
-        @Volatile
-        var overlayEnabled: Boolean = true
-
-        override fun createNotification(
-            mediaSession: MediaSession,
-            customLayout: ImmutableList<CommandButton>,
-            actionFactory: MediaNotification.ActionFactory,
-            onNotificationChangedCallback: MediaNotification.Provider.Callback
-        ): MediaNotification {
-            if (overlayEnabled) {
-                return delegate.createNotification(
-                    mediaSession,
-                    customLayout,
-                    actionFactory,
-                    onNotificationChangedCallback
-                )
-            }
-
-            ensureSilentChannel()
-            val silentNotification: Notification = NotificationCompat.Builder(context, SILENT_CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_music_notification)
-                .setContentTitle(context.getString(R.string.app_name))
-                .setContentIntent(mediaSession.sessionActivity)
-                .setVisibility(NotificationCompat.VISIBILITY_SECRET)
-                .setPriority(NotificationCompat.PRIORITY_MIN)
-                .setSilent(true)
-                .setShowWhen(false)
-                .setOngoing(false)
-                .build()
-
-            return MediaNotification(
-                DefaultMediaNotificationProvider.DEFAULT_NOTIFICATION_ID,
-                silentNotification
-            )
-        }
-
-        override fun handleCustomCommand(
-            session: MediaSession,
-            action: String,
-            extras: Bundle
-        ): Boolean {
-            return delegate.handleCustomCommand(session, action, extras)
-        }
-
-        private fun ensureSilentChannel() {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-                    ?: return
-                if (manager.getNotificationChannel(SILENT_CHANNEL_ID) == null) {
-                    val channel = NotificationChannel(
-                        SILENT_CHANNEL_ID,
-                        "Background Audio",
-                        NotificationManager.IMPORTANCE_MIN
-                    ).apply {
-                        setShowBadge(false)
-                        setSound(null, null)
-                        enableVibration(false)
-                        lockscreenVisibility = Notification.VISIBILITY_SECRET
-                    }
-                    manager.createNotificationChannel(channel)
-                }
-            }
-        }
-
-        companion object {
-            private const val SILENT_CHANNEL_ID = "sonicflow_silent_bg"
-        }
-    }
-
-    private inner class VelvetMediaSessionCallback(
+    private inner class SonicMediaSessionCallback(
         private val app: VelvetWaveApplication
     ) : MediaSession.Callback {
 
@@ -289,7 +188,7 @@ class PlaybackService : MediaSessionService() {
             val resolved = mediaItems.map { item ->
                 val resolvedUri = item.localConfiguration?.uri
                     ?: item.requestMetadata.mediaUri
-                    ?: item.mediaId.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
+                    ?: item.mediaId.takeIf { it.isNotBlank() }?.let { runCatching { Uri.parse(it) }.getOrNull() }
                 if (resolvedUri != null && item.localConfiguration == null) {
                     item.buildUpon().setUri(resolvedUri).build()
                 } else {
@@ -340,5 +239,9 @@ class PlaybackService : MediaSessionService() {
             }
             return future
         }
+    }
+
+    companion object {
+        private const val MEDIA_CHANNEL_ID = "sonicflow_playback"
     }
 }

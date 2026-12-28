@@ -4,11 +4,13 @@ import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
 import androidx.annotation.OptIn
+import androidx.compose.runtime.Immutable
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
@@ -29,8 +31,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 
+@Immutable
 data class PlaybackUiState(
     val currentTrack: AudioTrack? = null,
     val queue: List<AudioTrack> = emptyList(),
@@ -39,7 +45,8 @@ data class PlaybackUiState(
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val shuffleEnabled: Boolean = false,
-    val repeatMode: RepeatModeOption = RepeatModeOption.OFF
+    val repeatMode: RepeatModeOption = RepeatModeOption.OFF,
+    val lastErrorMessage: String? = null
 )
 
 class PlaybackController(
@@ -55,11 +62,12 @@ class PlaybackController(
     private var crossfadeJob: Job? = null
 
     private val trackRegistry = LinkedHashMap<String, AudioTrack>()
+    private val pendingActions = ArrayDeque<(MediaController) -> Unit>()
     private var pendingEffects: AudioEffectsState = AudioEffectsState()
-    private var pendingAction: ((MediaController) -> Unit)? = null
 
     private var consecutiveErrorCount = 0
     private var crossfadeDurationSec = 0
+    private var fadeGeneration = 0L
     private var isManualCrossfading = false
     private var autoFadeOutActiveForIndex = -1
 
@@ -91,10 +99,14 @@ class PlaybackController(
             val controller = mediaController ?: return
             consecutiveErrorCount++
             resetVolumeEnvelope()
-            if (consecutiveErrorCount <= MAX_CONSECUTIVE_ERRORS &&
+            val failingTitle = _playbackState.value.currentTrack?.title ?: "Track"
+            val canSkip = consecutiveErrorCount <= MAX_CONSECUTIVE_ERRORS &&
                 controller.hasNextMediaItem() &&
                 controller.mediaItemCount > 1
-            ) {
+            if (canSkip) {
+                _playbackState.value = _playbackState.value.copy(
+                    lastErrorMessage = "Skipped \"$failingTitle\" (unplayable format)"
+                )
                 runCatching {
                     controller.seekToNextMediaItem()
                     controller.prepare()
@@ -103,7 +115,9 @@ class PlaybackController(
             } else {
                 consecutiveErrorCount = 0
                 runCatching { controller.stop() }
-                syncFromPlayer()
+                syncFromPlayer(
+                    errorMessage = "Unable to play \"$failingTitle\""
+                )
             }
         }
 
@@ -129,7 +143,7 @@ class PlaybackController(
             }
         }
 
-        override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
+        override fun onTimelineChanged(timeline: Timeline, reason: Int) {
             syncFromPlayer()
         }
 
@@ -165,9 +179,9 @@ class PlaybackController(
                     mediaController = controller
                     controller.addListener(playerListener)
                     applyEffects(pendingEffects)
-                    pendingAction?.let { action ->
-                        pendingAction = null
-                        action(controller)
+                    while (pendingActions.isNotEmpty()) {
+                        val action = pendingActions.removeFirst()
+                        runCatching { action(controller) }
                     }
                     syncFromPlayer()
                     if (controller.isPlaying) {
@@ -175,6 +189,7 @@ class PlaybackController(
                     }
                 }.onFailure {
                     controllerFuture = null
+                    pendingActions.clear()
                 }
             }, MoreExecutors.directExecutor())
         }.onFailure {
@@ -187,8 +202,15 @@ class PlaybackController(
         if (controller != null) {
             runCatching { block(controller) }
         } else {
-            pendingAction = { readyController -> runCatching { block(readyController) } }
+            if (pendingActions.size > 24) pendingActions.removeFirst()
+            pendingActions.addLast { ready -> runCatching { block(ready) } }
             connect()
+        }
+    }
+
+    fun clearError() {
+        if (_playbackState.value.lastErrorMessage != null) {
+            _playbackState.value = _playbackState.value.copy(lastErrorMessage = null)
         }
     }
 
@@ -233,7 +255,7 @@ class PlaybackController(
         withController { controller ->
             consecutiveErrorCount = 0
             resetVolumeEnvelope()
-            controller.shuffleModeEnabled = false
+            controller.shuffleModeEnabled = shuffle
             controller.setMediaItems(mediaItems, safeIndex, 0L)
             controller.prepare()
             applyEffects(pendingEffects)
@@ -243,7 +265,7 @@ class PlaybackController(
             scope.launch(Dispatchers.IO) {
                 runCatching { musicRepository.recordRecentlyPlayed(active) }
             }
-            syncFromPlayer()
+            syncFromPlayer(errorMessage = null)
         }
     }
 
@@ -284,7 +306,7 @@ class PlaybackController(
                     controller.seekToDefaultPosition(index)
                     controller.prepare()
                     controller.play()
-                    syncFromPlayer()
+                    syncFromPlayer(errorMessage = null)
                 }
             }
         }
@@ -317,7 +339,7 @@ class PlaybackController(
             resetVolumeEnvelope()
             controller.stop()
             controller.clearMediaItems()
-            syncFromPlayer()
+            syncFromPlayer(errorMessage = null)
         }
     }
 
@@ -357,7 +379,7 @@ class PlaybackController(
                 }
                 controller.play()
             }
-            syncFromPlayer()
+            syncFromPlayer(errorMessage = null)
         }
     }
 
@@ -384,7 +406,7 @@ class PlaybackController(
                 } else {
                     controller.seekToDefaultPosition(0)
                 }
-                syncFromPlayer()
+                syncFromPlayer(errorMessage = null)
             }
         }
     }
@@ -406,7 +428,7 @@ class PlaybackController(
                 } else {
                     controller.seekToDefaultPosition(controller.mediaItemCount - 1)
                 }
-                syncFromPlayer()
+                syncFromPlayer(errorMessage = null)
             }
         }
     }
@@ -434,9 +456,11 @@ class PlaybackController(
 
     fun release() {
         stopProgressPolling()
+        fadeGeneration++
         crossfadeJob?.cancel()
         crossfadeJob = null
         isManualCrossfading = false
+        pendingActions.clear()
         mediaController?.let { controller ->
             runCatching {
                 controller.volume = 1.0f
@@ -458,56 +482,71 @@ class PlaybackController(
             return
         }
 
+        val token = ++fadeGeneration
         crossfadeJob?.cancel()
         isManualCrossfading = true
         autoFadeOutActiveForIndex = -1
-        val fadeOutMs = (crossfadeDurationSec * 220L).coerceIn(180L, 650L)
-        val fadeInMs = (crossfadeDurationSec * 420L).coerceIn(280L, 1400L)
+        val fadeOutMs = (crossfadeDurationSec * 200L).coerceIn(180L, 620L)
+        val fadeInMs = (crossfadeDurationSec * 360L).coerceIn(260L, 1250L)
 
         crossfadeJob = scope.launch {
             try {
                 val startVol = runCatching { controller.volume }.getOrDefault(1.0f).coerceIn(0f, 1f)
                 val outSteps = (fadeOutMs / FADE_TICK_MS).toInt().coerceAtLeast(3)
                 for (step in 1..outSteps) {
+                    if (token != fadeGeneration) return@launch
                     val progress = step.toFloat() / outSteps
-                    val vol = startVol * (1f - progress)
+                    // Equal-power fade-out curve: cos(t * pi/2)
+                    val vol = startVol * cos(progress * (PI / 2.0)).toFloat()
                     runCatching { controller.volume = vol.coerceIn(0f, 1f) }
                     delay(FADE_TICK_MS)
                 }
 
+                if (token != fadeGeneration) return@launch
                 runCatching { action() }
 
                 val inSteps = (fadeInMs / FADE_TICK_MS).toInt().coerceAtLeast(4)
                 for (step in 1..inSteps) {
+                    if (token != fadeGeneration) return@launch
                     val progress = step.toFloat() / inSteps
-                    runCatching { controller.volume = progress.coerceIn(0f, 1f) }
+                    // Equal-power fade-in curve: sin(t * pi/2)
+                    val vol = sin(progress * (PI / 2.0)).toFloat()
+                    runCatching { controller.volume = vol.coerceIn(0f, 1f) }
                     delay(FADE_TICK_MS)
                 }
-                runCatching { controller.volume = 1.0f }
+                if (token == fadeGeneration) {
+                    runCatching { controller.volume = 1.0f }
+                }
             } finally {
-                isManualCrossfading = false
-                runCatching { controller.volume = 1.0f }
+                if (token == fadeGeneration) {
+                    isManualCrossfading = false
+                    runCatching { controller.volume = 1.0f }
+                }
             }
         }
     }
 
     private fun startFadeIn(controller: MediaController, durationMs: Long) {
+        val token = ++fadeGeneration
         crossfadeJob?.cancel()
         val safeMs = durationMs.coerceIn(300L, 6000L)
         crossfadeJob = scope.launch {
             try {
-                val startVol = runCatching { controller.volume }.getOrDefault(0.15f).coerceIn(0.05f, 1f)
+                val startVol = runCatching { controller.volume }.getOrDefault(0.12f).coerceIn(0.05f, 1f)
                 val steps = (safeMs / FADE_TICK_MS).toInt().coerceAtLeast(6)
                 for (step in 1..steps) {
-                    if (!controller.isPlaying) break
+                    if (token != fadeGeneration || !controller.isPlaying) return@launch
                     val frac = step.toFloat() / steps
-                    val vol = startVol + (1f - startVol) * frac
+                    val curve = sin(frac * (PI / 2.0)).toFloat()
+                    val vol = startVol + (1f - startVol) * curve
                     runCatching { controller.volume = vol.coerceIn(0f, 1f) }
                     delay(FADE_TICK_MS)
                 }
-                runCatching { controller.volume = 1.0f }
+                if (token == fadeGeneration) {
+                    runCatching { controller.volume = 1.0f }
+                }
             } finally {
-                if (!isManualCrossfading) {
+                if (token == fadeGeneration && !isManualCrossfading) {
                     runCatching { controller.volume = 1.0f }
                 }
             }
@@ -515,6 +554,7 @@ class PlaybackController(
     }
 
     private fun resetVolumeEnvelope() {
+        fadeGeneration++
         crossfadeJob?.cancel()
         crossfadeJob = null
         isManualCrossfading = false
@@ -540,7 +580,7 @@ class PlaybackController(
                             durationMs = dur
                         )
 
-                        // Optional auto-transition fade-out envelope (0 = pure gapless)
+                        // Optional equal-power auto fade-out (0 = pure gapless)
                         if (crossfadeDurationSec > 0 && !isManualCrossfading) {
                             val fadeWindowMs = crossfadeDurationSec * 1000L
                             val remainingMs = dur - pos
@@ -549,9 +589,10 @@ class PlaybackController(
                                 controller.hasNextMediaItem()
                             if (canFadeNext && remainingMs in 0L..fadeWindowMs) {
                                 autoFadeOutActiveForIndex = controller.currentMediaItemIndex
-                                val frac = (remainingMs.toFloat() / fadeWindowMs.toFloat()).coerceIn(0.08f, 1f)
-                                controller.volume = frac
-                                pollDelayMs = 60L
+                                val frac = (remainingMs.toFloat() / fadeWindowMs.toFloat()).coerceIn(0.05f, 1f)
+                                val vol = sin(frac * (PI / 2.0)).toFloat().coerceIn(0.08f, 1f)
+                                controller.volume = vol
+                                pollDelayMs = 55L
                             } else if (autoFadeOutActiveForIndex == controller.currentMediaItemIndex &&
                                 remainingMs > fadeWindowMs + 250L
                             ) {
@@ -571,7 +612,7 @@ class PlaybackController(
         progressJob = null
     }
 
-    private fun syncFromPlayer() {
+    private fun syncFromPlayer(errorMessage: String? = _playbackState.value.lastErrorMessage) {
         val controller = mediaController ?: return
         runCatching {
             val count = controller.mediaItemCount
@@ -610,7 +651,8 @@ class PlaybackController(
                 positionMs = controller.currentPosition.coerceAtLeast(0L),
                 durationMs = dur,
                 shuffleEnabled = controller.shuffleModeEnabled,
-                repeatMode = repeat
+                repeatMode = repeat,
+                lastErrorMessage = errorMessage
             )
         }
     }

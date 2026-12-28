@@ -1,6 +1,6 @@
 {
   "name": "SonicFlow",
-  "description": "Cinematic OLED offline Android music player with Media3 playback, 10-band studio DSP (EQ, Stereo Widener, Clarity, Bass, Reverb, Lo-Fi, Limiter), low-bandwidth synced lyrics, liquid aurora animations, and 60fps FFT visualizers.",
+  "description": "Offline Android music player built with Media3 ExoPlayer, 10-band studio DSP equalizer and effects, smooth crossfade transitions, playlists, favorites, and real-time audio visualizers in a crisp emerald-and-white design.",
   "requestFramePermissions": [],
   "majorCapabilities": []
 }

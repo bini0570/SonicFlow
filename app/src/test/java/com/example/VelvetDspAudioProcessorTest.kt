@@ -275,8 +275,8 @@ class VelvetDspAudioProcessorTest {
                 reverbIntensity = 0.75f
             )
         )
-        val roomTail = processImpulse(dsp)
-        val roomLateEnergy = roomTail.drop(3200).sumOf { abs(it.toInt()).toLong() }
+        val roomTail = processImpulse(dsp, frames = 16384)
+        val roomLateEnergy = roomTail.drop(12000).sumOf { abs(it.toInt()).toLong() }
 
         dsp.updateEffectsState(
             AudioEffectsState(
@@ -286,8 +286,8 @@ class VelvetDspAudioProcessorTest {
                 reverbIntensity = 0.75f
             )
         )
-        val ambientTail = processImpulse(dsp)
-        val ambientLateEnergy = ambientTail.drop(3200).sumOf { abs(it.toInt()).toLong() }
+        val ambientTail = processImpulse(dsp, frames = 16384)
+        val ambientLateEnergy = ambientTail.drop(12000).sumOf { abs(it.toInt()).toLong() }
 
         assertTrue("Expected non-zero Room tail energy, got $roomLateEnergy", roomLateEnergy > 2000)
         assertTrue(

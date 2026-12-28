@@ -8,14 +8,13 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
-import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.AppAccentTheme
+import com.example.model.AppThemeMode
 import com.example.model.AudioEffectPreset
 import com.example.model.AudioEffectsState
-import com.example.model.DataSaverMode
 import com.example.model.EqPreset
 import com.example.model.LibraryLayoutMode
 import com.example.model.ReverbMode
@@ -28,7 +27,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import java.io.IOException
 
-private val Context.velvetDataStore: DataStore<Preferences> by preferencesDataStore(name = "velvetwave_prefs")
+private val Context.sonicDataStore: DataStore<Preferences> by preferencesDataStore(name = "sonicflow_prefs")
 
 class PreferencesRepository(private val context: Context) {
 
@@ -58,6 +57,7 @@ class PreferencesRepository(private val context: Context) {
         val LOFI_INTENSITY = floatPreferencesKey("dsp_lofi_intensity")
         val LIMITER_ENABLED = booleanPreferencesKey("dsp_limiter_enabled")
 
+        val THEME_MODE = stringPreferencesKey("ui_theme_mode")
         val DYNAMIC_ACCENT = booleanPreferencesKey("ui_dynamic_accent")
         val ACCENT_THEME = stringPreferencesKey("ui_accent_theme")
         val LIBRARY_LAYOUT = stringPreferencesKey("ui_library_layout")
@@ -74,15 +74,12 @@ class PreferencesRepository(private val context: Context) {
         val KEEP_SCREEN_ON_VIS = booleanPreferencesKey("vis_keep_screen_on")
         val GAPLESS_PLAYBACK = booleanPreferencesKey("playback_gapless")
         val CROSSFADE_DURATION_SEC = intPreferencesKey("playback_crossfade_sec")
-        val LYRICS_OFFLINE_BADGE = booleanPreferencesKey("lyrics_offline_badge")
-        val LYRICS_DEFAULT_OFFSET = longPreferencesKey("lyrics_default_offset")
         val NOTIFICATION_OVERLAY = booleanPreferencesKey("ui_notification_overlay")
-        val DATA_SAVER_MODE = stringPreferencesKey("net_data_saver_mode")
         val SHOW_AUDIO_QUALITY_BADGE = booleanPreferencesKey("ui_show_audio_quality_badge")
         val FAVORITE_URIS = stringSetPreferencesKey("favorite_track_uris")
     }
 
-    private val safeData: Flow<Preferences> = context.velvetDataStore.data
+    private val safeData: Flow<Preferences> = context.sonicDataStore.data
         .catch { e ->
             if (e is IOException) emit(emptyPreferences()) else throw e
         }
@@ -135,10 +132,13 @@ class PreferencesRepository(private val context: Context) {
 
     val userSettings: Flow<UserSettings> = safeData.map { prefs ->
         UserSettings(
-            dynamicArtworkAccent = prefs[Keys.DYNAMIC_ACCENT] ?: true,
+            themeMode = prefs[Keys.THEME_MODE]?.let { name ->
+                AppThemeMode.entries.firstOrNull { it.name == name }
+            } ?: AppThemeMode.LIGHT,
+            dynamicArtworkAccent = prefs[Keys.DYNAMIC_ACCENT] ?: false,
             accentTheme = prefs[Keys.ACCENT_THEME]?.let { name ->
                 AppAccentTheme.entries.firstOrNull { it.name == name }
-            } ?: AppAccentTheme.VELVET_VIOLET,
+            } ?: AppAccentTheme.EMERALD_PULSE,
             libraryLayoutMode = prefs[Keys.LIBRARY_LAYOUT]?.let { name ->
                 LibraryLayoutMode.entries.firstOrNull { it.name == name }
             } ?: LibraryLayoutMode.COMPACT_LIST,
@@ -146,11 +146,11 @@ class PreferencesRepository(private val context: Context) {
                 VisualizerStyle.entries.firstOrNull { it.name == name }
             } ?: VisualizerStyle.SPECTRUM_BARS,
             showMiniVisualizerInPlayer = prefs[Keys.SHOW_MINI_VIS] ?: true,
-            visualizerSensitivity = (prefs[Keys.VISUALIZER_SENSITIVITY] ?: 1.20f).coerceIn(0.4f, 2.2f),
+            visualizerSensitivity = (prefs[Keys.VISUALIZER_SENSITIVITY] ?: 1.20f).coerceIn(0.4f, 2.5f),
             visualizerHeightDp = (prefs[Keys.VISUALIZER_HEIGHT] ?: 68f).coerceIn(40f, 128f),
             visualizerBackground = prefs[Keys.VISUALIZER_BACKGROUND]?.let { name ->
                 VisualizerBackground.entries.firstOrNull { it.name == name }
-            } ?: VisualizerBackground.AURORA_NEBULA,
+            } ?: VisualizerBackground.EMERALD_GLOW,
             showArtwork = prefs[Keys.SHOW_ARTWORK] ?: true,
             showSongInfo = prefs[Keys.SHOW_SONG_INFO] ?: true,
             showVisualizerClock = prefs[Keys.SHOW_VIS_CLOCK] ?: false,
@@ -159,19 +159,18 @@ class PreferencesRepository(private val context: Context) {
             keepScreenOnVisualizer = prefs[Keys.KEEP_SCREEN_ON_VIS] ?: true,
             gaplessPlayback = prefs[Keys.GAPLESS_PLAYBACK] ?: true,
             crossfadeDurationSec = (prefs[Keys.CROSSFADE_DURATION_SEC] ?: 0).coerceIn(0, 12),
-            showLyricsOfflineBadge = prefs[Keys.LYRICS_OFFLINE_BADGE] ?: true,
-            defaultLyricsOffsetMs = prefs[Keys.LYRICS_DEFAULT_OFFSET] ?: 0L,
             notificationOverlayEnabled = prefs[Keys.NOTIFICATION_OVERLAY] ?: true,
-            dataSaverMode = prefs[Keys.DATA_SAVER_MODE]?.let { name ->
-                DataSaverMode.entries.firstOrNull { it.name == name }
-            } ?: DataSaverMode.AUTO,
             showAudioQualityBadge = prefs[Keys.SHOW_AUDIO_QUALITY_BADGE] ?: true
         )
     }
 
+    val favoriteUris: Flow<Set<String>> = safeData.map { prefs ->
+        prefs[Keys.FAVORITE_URIS] ?: emptySet()
+    }
+
     suspend fun saveEffectsState(state: AudioEffectsState) {
         runCatching {
-            context.velvetDataStore.edit { prefs ->
+            context.sonicDataStore.edit { prefs ->
                 prefs[Keys.MASTER_ENABLED] = state.masterEnabled
                 prefs[Keys.SPEED] = state.speed
                 prefs[Keys.PITCH] = state.pitch
@@ -202,7 +201,8 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun saveUserSettings(settings: UserSettings) {
         runCatching {
-            context.velvetDataStore.edit { prefs ->
+            context.sonicDataStore.edit { prefs ->
+                prefs[Keys.THEME_MODE] = settings.themeMode.name
                 prefs[Keys.DYNAMIC_ACCENT] = settings.dynamicArtworkAccent
                 prefs[Keys.ACCENT_THEME] = settings.accentTheme.name
                 prefs[Keys.LIBRARY_LAYOUT] = settings.libraryLayoutMode.name
@@ -219,22 +219,15 @@ class PreferencesRepository(private val context: Context) {
                 prefs[Keys.KEEP_SCREEN_ON_VIS] = settings.keepScreenOnVisualizer
                 prefs[Keys.GAPLESS_PLAYBACK] = settings.gaplessPlayback
                 prefs[Keys.CROSSFADE_DURATION_SEC] = settings.crossfadeDurationSec.coerceIn(0, 12)
-                prefs[Keys.LYRICS_OFFLINE_BADGE] = settings.showLyricsOfflineBadge
-                prefs[Keys.LYRICS_DEFAULT_OFFSET] = settings.defaultLyricsOffsetMs
                 prefs[Keys.NOTIFICATION_OVERLAY] = settings.notificationOverlayEnabled
-                prefs[Keys.DATA_SAVER_MODE] = settings.dataSaverMode.name
                 prefs[Keys.SHOW_AUDIO_QUALITY_BADGE] = settings.showAudioQualityBadge
             }
         }
     }
 
-    val favoriteUris: Flow<Set<String>> = safeData.map { prefs ->
-        prefs[Keys.FAVORITE_URIS] ?: emptySet()
-    }
-
     suspend fun toggleFavorite(uriString: String) {
         runCatching {
-            context.velvetDataStore.edit { prefs ->
+            context.sonicDataStore.edit { prefs ->
                 val current = prefs[Keys.FAVORITE_URIS] ?: emptySet()
                 prefs[Keys.FAVORITE_URIS] = if (uriString in current) current - uriString else current + uriString
             }

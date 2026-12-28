@@ -1,7 +1,9 @@
 package com.example.model
 
+import androidx.compose.runtime.Immutable
 import kotlin.math.ln
 
+@Immutable
 data class AudioTrack(
     val id: Long,
     val title: String,
@@ -57,8 +59,15 @@ data class AudioTrack(
                 else -> null
             }
         }
+
+    val isLossless: Boolean
+        get() {
+            val badge = qualityBadge ?: return false
+            return badge == "FLAC" || badge == "WAV" || badge == "ALAC"
+        }
 }
 
+@Immutable
 data class AlbumGroup(
     val id: Long,
     val name: String,
@@ -69,6 +78,7 @@ data class AlbumGroup(
     val totalDurationMs: Long get() = tracks.sumOf { it.durationMs.coerceAtLeast(0L) }
 }
 
+@Immutable
 data class ArtistGroup(
     val name: String,
     val albumCount: Int,
@@ -76,6 +86,7 @@ data class ArtistGroup(
     val artworkUriString: String?
 )
 
+@Immutable
 data class FolderGroup(
     val path: String,
     val name: String,
@@ -83,12 +94,14 @@ data class FolderGroup(
     val artworkUriString: String?
 )
 
+@Immutable
 data class GenreGroup(
     val name: String,
     val tracks: List<AudioTrack>,
     val artworkUriString: String?
 )
 
+@Immutable
 data class Playlist(
     val id: Long,
     val name: String,
@@ -97,42 +110,6 @@ data class Playlist(
 ) {
     val totalDurationMs: Long get() = tracks.sumOf { it.durationMs.coerceAtLeast(0L) }
 }
-
-data class LyricLine(
-    val timestampMs: Long?,
-    val text: String
-)
-
-data class TrackLyrics(
-    val trackUri: String,
-    val rawText: String,
-    val lines: List<LyricLine>,
-    val isSynced: Boolean,
-    val offsetMs: Long = 0L,
-    val isSavedOffline: Boolean = false
-)
-
-enum class LyricsLookupStatus {
-    IDLE,
-    FETCHING_ONLINE,
-    RETRYING_SLOW_NETWORK,
-    LOADED,
-    OFFLINE_UNAVAILABLE,
-    NOT_FOUND,
-    ERROR
-}
-
-data class LyricsUiState(
-    val trackUri: String = "",
-    val trackTitle: String = "",
-    val trackArtist: String = "",
-    val lyrics: TrackLyrics? = null,
-    val isLoading: Boolean = false,
-    val isOnline: Boolean = true,
-    val isLowBandwidth: Boolean = false,
-    val status: LyricsLookupStatus = LyricsLookupStatus.IDLE,
-    val sourceLabel: String? = null
-)
 
 enum class LibrarySubTab(val label: String) {
     SONGS("Songs"),
@@ -144,16 +121,16 @@ enum class LibrarySubTab(val label: String) {
 }
 
 enum class LibraryLayoutMode(val label: String) {
-    COMPACT_LIST("Compact list"),
+    COMPACT_LIST("List"),
     GRID("Grid"),
-    LARGE_ARTWORK("Large artwork")
+    LARGE_ARTWORK("Large")
 }
 
 enum class LibrarySortOption(val label: String) {
     TITLE("Title"),
     ARTIST("Artist"),
     DURATION("Duration"),
-    RECENTLY_ADDED("Recently Added")
+    RECENTLY_ADDED("Recent")
 }
 
 enum class RepeatModeOption {
@@ -169,9 +146,9 @@ fun formatDuration(ms: Long): String {
     val minutes = (totalSec % 3600L) / 60L
     val seconds = totalSec % 60L
     return if (hours > 0L) {
-        String.format("%d:%02d:%02d", hours, minutes, seconds)
+        String.format(java.util.Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
     } else {
-        String.format("%d:%02d", minutes, seconds)
+        String.format(java.util.Locale.US, "%d:%02d", minutes, seconds)
     }
 }
 

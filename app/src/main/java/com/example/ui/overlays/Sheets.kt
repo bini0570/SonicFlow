@@ -1,7 +1,6 @@
 package com.example.ui.overlays
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -27,363 +26,551 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.PlaylistAdd
-import androidx.compose.material.icons.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import com.example.R
 import com.example.model.AppAccentTheme
+import com.example.model.AppThemeMode
 import com.example.model.AudioTrack
-import com.example.model.DataSaverMode
-import com.example.model.NetworkQuality
 import com.example.model.Playlist
 import com.example.model.UserSettings
 import com.example.model.VisualizerBackground
 import com.example.model.VisualizerStyle
 import com.example.model.formatDuration
 import com.example.ui.ArtworkBox
-import com.example.ui.EmptyPoster
-import com.example.ui.Hairline
-import com.example.ui.HardwareSlider
-import com.example.ui.HardwareSwitch
+import com.example.ui.CleanCard
+import com.example.ui.CleanDivider
+import com.example.ui.CleanSwitch
+import com.example.ui.CleanTrackRow
+import com.example.ui.EmeraldSlider
+import com.example.ui.EmptyStateCard
+import com.example.ui.FilterChipPill
+import com.example.ui.HeroGradientCard
 import com.example.ui.IndexSearchResults
-import com.example.ui.IndustrialButton
-import com.example.ui.MiniWaveMeter
-import com.example.ui.MonoTag
-import com.example.ui.formatBytes
-import com.example.ui.theme.AccentAmber
-import com.example.ui.theme.AccentEmerald
+import com.example.ui.RingProgressBadge
 import com.example.ui.theme.BodyFont
-import com.example.ui.theme.BoneInk
-import com.example.ui.theme.CarbonBg
-import com.example.ui.theme.CarbonLine
-import com.example.ui.theme.CarbonLineStrong
-import com.example.ui.theme.CarbonRaised
-import com.example.ui.theme.CarbonSurface
 import com.example.ui.theme.DisplayFont
 import com.example.ui.theme.MonoFont
-import com.example.ui.theme.PewterInk
-import com.example.ui.theme.SignalRed
-import com.example.ui.theme.SlateInk
-import com.example.ui.theme.accentColorFor
-import com.example.ui.theme.accentLabelFor
+import com.example.ui.theme.SonicColors
+import com.example.ui.theme.accentSwatchColor
+import java.util.Locale
 
-// =========================================================================
-// SEARCH OVERLAY
-// =========================================================================
+@Composable
+fun SettingsScreen(
+    settings: UserSettings,
+    trackCount: Int,
+    playlistCount: Int,
+    hasPermission: Boolean,
+    bottomInsetPadding: Dp,
+    onUpdateSettings: ((UserSettings) -> UserSettings) -> Unit,
+    onRequestPermission: () -> Unit,
+    onRescanLibrary: () -> Unit,
+    onClearHistory: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = SonicColors
+    val crossfadeOptions = listOf(0, 2, 4, 6, 8, 12)
+
+    LazyColumn(
+        modifier = modifier
+            .fillMaxSize()
+            .background(palette.bg),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = 12.dp,
+            bottom = bottomInsetPadding + 24.dp
+        ),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        item {
+            Text(
+                text = "Settings",
+                style = TextStyle(
+                    fontFamily = DisplayFont,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 24.sp,
+                    letterSpacing = (-0.5).sp
+                ),
+                color = palette.ink
+            )
+        }
+
+        // Finora Profile-style Emerald Summary Card
+        item {
+            HeroGradientCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "SonicFlow",
+                            style = TextStyle(fontFamily = DisplayFont, fontWeight = FontWeight.Bold, fontSize = 21.sp),
+                            color = Color.White
+                        )
+                        Text(
+                            text = "$trackCount tracks • $playlistCount playlists",
+                            style = TextStyle(fontFamily = BodyFont, fontSize = 12.sp),
+                            color = Color.White.copy(alpha = 0.82f)
+                        )
+                    }
+                    RingProgressBadge(
+                        progress = if (hasPermission) 1f else 0.4f,
+                        label = if (hasPermission) "100%" else "40%",
+                        size = 64.dp
+                    )
+                }
+            }
+        }
+
+        // Appearance Section
+        item {
+            SettingsGroupTitle("Appearance")
+            Spacer(Modifier.height(8.dp))
+            CleanCard(cornerRadius = 20.dp) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        SettingsIconWell(Icons.Rounded.Palette, palette.primary, palette.surfaceSoft)
+                        Text("Theme Mode", style = TextStyle(fontFamily = BodyFont, fontWeight = FontWeight.SemiBold, fontSize = 15.sp), color = palette.ink)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        AppThemeMode.entries.forEach { mode ->
+                            FilterChipPill(
+                                label = mode.label,
+                                selected = settings.themeMode == mode,
+                                onClick = { onUpdateSettings { it.copy(themeMode = mode) } },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("settings_theme_${mode.name.lowercase()}")
+                            )
+                        }
+                    }
+
+                    CleanDivider()
+                    Text("Accent Color", style = TextStyle(fontFamily = BodyFont, fontWeight = FontWeight.SemiBold, fontSize = 13.sp), color = palette.inkSecondary)
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        AppAccentTheme.entries.forEach { accent ->
+                            val swatch = accentSwatchColor(accent)
+                            val selected = settings.accentTheme == accent
+                            Box(
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .background(if (selected) swatch.copy(alpha = 0.16f) else Color.Transparent)
+                                    .clickable { onUpdateSettings { it.copy(accentTheme = accent) } },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(CircleShape)
+                                        .background(swatch)
+                                        .border(if (selected) 2.dp else 0.dp, Color.White, CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (selected) {
+                                        Icon(Icons.Rounded.Check, contentDescription = accent.label, tint = Color.White, modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    CleanDivider()
+                    SettingsToggleRow(
+                        title = "Dynamic Artwork Accent",
+                        checked = settings.dynamicArtworkAccent,
+                        onCheckedChange = { v -> onUpdateSettings { it.copy(dynamicArtworkAccent = v) } }
+                    )
+                    CleanDivider()
+                    SettingsToggleRow(
+                        title = "Audio Quality Badge",
+                        checked = settings.showAudioQualityBadge,
+                        onCheckedChange = { v -> onUpdateSettings { it.copy(showAudioQualityBadge = v) } }
+                    )
+                }
+            }
+        }
+
+        // Playback Section
+        item {
+            SettingsGroupTitle("Playback")
+            Spacer(Modifier.height(8.dp))
+            CleanCard(cornerRadius = 20.dp) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    SettingsToggleRow(
+                        title = "Gapless Playback",
+                        checked = settings.gaplessPlayback,
+                        onCheckedChange = { v -> onUpdateSettings { it.copy(gaplessPlayback = v) } }
+                    )
+                    CleanDivider()
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Crossfade",
+                            style = TextStyle(fontFamily = BodyFont, fontWeight = FontWeight.SemiBold, fontSize = 14.sp),
+                            color = palette.ink
+                        )
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            crossfadeOptions.forEach { sec ->
+                                FilterChipPill(
+                                    label = if (sec == 0) "Off" else "${sec}s",
+                                    selected = settings.crossfadeDurationSec == sec,
+                                    onClick = { onUpdateSettings { it.copy(crossfadeDurationSec = sec) } }
+                                )
+                            }
+                        }
+                    }
+                    CleanDivider()
+                    SettingsToggleRow(
+                        title = "Auto-Restore Effects",
+                        checked = settings.autoRestoreEffects,
+                        onCheckedChange = { v -> onUpdateSettings { it.copy(autoRestoreEffects = v) } }
+                    )
+                    CleanDivider()
+                    Column {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Icon(Icons.Rounded.Speed, contentDescription = null, tint = palette.primary, modifier = Modifier.size(18.dp))
+                                Text("Default Slowed Speed", style = TextStyle(fontFamily = BodyFont, fontWeight = FontWeight.SemiBold, fontSize = 14.sp), color = palette.ink)
+                            }
+                            Text(String.format(Locale.US, "%.2fx", settings.defaultSlowedSpeed), style = TextStyle(fontFamily = MonoFont, fontWeight = FontWeight.Bold, fontSize = 12.sp), color = palette.primary)
+                        }
+                        EmeraldSlider(
+                            value = settings.defaultSlowedSpeed,
+                            onValueChange = { v -> onUpdateSettings { it.copy(defaultSlowedSpeed = v) } },
+                            valueRange = 0.70f..0.95f
+                        )
+                    }
+                }
+            }
+        }
+
+        // Visualizer Section
+        item {
+            SettingsGroupTitle("Visualizer")
+            Spacer(Modifier.height(8.dp))
+            CleanCard(cornerRadius = 20.dp) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    SettingsToggleRow(
+                        title = "Mini Visualizer",
+                        checked = settings.showMiniVisualizerInPlayer,
+                        onCheckedChange = { v -> onUpdateSettings { it.copy(showMiniVisualizerInPlayer = v) } }
+                    )
+                    CleanDivider()
+                    Text("Style", style = TextStyle(fontFamily = BodyFont, fontWeight = FontWeight.SemiBold, fontSize = 13.sp), color = palette.inkSecondary)
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        VisualizerStyle.entries.forEach { st ->
+                            FilterChipPill(
+                                label = st.label,
+                                selected = settings.visualizerStyle == st,
+                                onClick = { onUpdateSettings { it.copy(visualizerStyle = st) } }
+                            )
+                        }
+                    }
+                    CleanDivider()
+                    Text("Background", style = TextStyle(fontFamily = BodyFont, fontWeight = FontWeight.SemiBold, fontSize = 13.sp), color = palette.inkSecondary)
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        VisualizerBackground.entries.forEach { bg ->
+                            FilterChipPill(
+                                label = bg.label,
+                                selected = settings.visualizerBackground == bg,
+                                onClick = { onUpdateSettings { it.copy(visualizerBackground = bg) } }
+                            )
+                        }
+                    }
+                    CleanDivider()
+                    Column {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Sensitivity", style = TextStyle(fontFamily = BodyFont, fontWeight = FontWeight.SemiBold, fontSize = 14.sp), color = palette.ink)
+                            Text(String.format(Locale.US, "%.1fx", settings.visualizerSensitivity), style = TextStyle(fontFamily = MonoFont, fontWeight = FontWeight.Bold, fontSize = 12.sp), color = palette.primary)
+                        }
+                        EmeraldSlider(
+                            value = settings.visualizerSensitivity,
+                            onValueChange = { v -> onUpdateSettings { it.copy(visualizerSensitivity = v) } },
+                            valueRange = 0.5f..2.2f
+                        )
+                    }
+                    CleanDivider()
+                    SettingsToggleRow(
+                        title = "Keep Screen On",
+                        checked = settings.keepScreenOnVisualizer,
+                        onCheckedChange = { v -> onUpdateSettings { it.copy(keepScreenOnVisualizer = v) } }
+                    )
+                    CleanDivider()
+                    SettingsToggleRow(
+                        title = "Show Clock",
+                        checked = settings.showVisualizerClock,
+                        onCheckedChange = { v -> onUpdateSettings { it.copy(showVisualizerClock = v) } }
+                    )
+                }
+            }
+        }
+
+        // Library & Storage Actions
+        item {
+            SettingsGroupTitle("Library")
+            Spacer(Modifier.height(8.dp))
+            CleanCard(cornerRadius = 20.dp) {
+                Column(modifier = Modifier.padding(6.dp)) {
+                    SettingsActionRow(
+                        icon = Icons.Rounded.Refresh,
+                        title = "Rescan Music",
+                        tint = palette.primary,
+                        well = palette.surfaceSoft,
+                        onClick = onRescanLibrary
+                    )
+                    if (!hasPermission) {
+                        CleanDivider(modifier = Modifier.padding(horizontal = 12.dp))
+                        SettingsActionRow(
+                            icon = Icons.Rounded.Notifications,
+                            title = "Storage Permission",
+                            tint = palette.chipAmber,
+                            well = palette.chipAmberBg,
+                            onClick = onRequestPermission
+                        )
+                    }
+                    CleanDivider(modifier = Modifier.padding(horizontal = 12.dp))
+                    SettingsActionRow(
+                        icon = Icons.Rounded.DeleteSweep,
+                        title = "Clear History",
+                        tint = palette.danger,
+                        well = palette.chipCoralBg,
+                        onClick = onClearHistory
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsGroupTitle(text: String) {
+    Text(
+        text = text,
+        style = TextStyle(fontFamily = DisplayFont, fontWeight = FontWeight.Bold, fontSize = 15.sp),
+        color = SonicColors.inkSecondary,
+        modifier = Modifier.padding(horizontal = 4.dp)
+    )
+}
+
+@Composable
+private fun SettingsIconWell(icon: ImageVector, tint: Color, bg: Color) {
+    Box(
+        modifier = Modifier
+            .size(38.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(bg),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+    }
+}
+
+@Composable
+private fun SettingsToggleRow(
+    title: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    val palette = SonicColors
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            title,
+            style = TextStyle(fontFamily = BodyFont, fontWeight = FontWeight.Medium, fontSize = 14.sp),
+            color = palette.ink,
+            modifier = Modifier.weight(1f).padding(end = 12.dp)
+        )
+        CleanSwitch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
+private fun SettingsActionRow(
+    icon: ImageVector,
+    title: String,
+    tint: Color,
+    well: Color,
+    onClick: () -> Unit
+) {
+    val palette = SonicColors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        SettingsIconWell(icon, tint, well)
+        Text(
+            title,
+            style = TextStyle(fontFamily = BodyFont, fontWeight = FontWeight.Medium, fontSize = 14.sp),
+            color = palette.ink,
+            modifier = Modifier.weight(1f)
+        )
+        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = palette.inkMuted)
+    }
+}
 
 @Composable
 fun SearchOverlay(
     query: String,
     results: IndexSearchResults,
-    favoriteUris: Set<String>,
-    currentTrackUri: String?,
-    isPlaying: Boolean,
+    showQualityBadge: Boolean,
     onQueryChange: (String) -> Unit,
-    onClose: () -> Unit,
-    onPlayList: (List<AudioTrack>, Int) -> Unit,
-    onPlayNext: (AudioTrack) -> Unit,
-    onAddToQueue: (AudioTrack) -> Unit,
-    onAddToPlaylist: (AudioTrack) -> Unit,
-    onToggleFavorite: (String) -> Unit,
-    modifier: Modifier = Modifier
+    onPlaySong: (List<AudioTrack>, Int) -> Unit,
+    onTrackMenu: (AudioTrack) -> Unit,
+    onClose: () -> Unit
 ) {
     BackHandler(onBack = onClose)
-
-    val focusRequester = remember { FocusRequester() }
-    val accent = MaterialTheme.colorScheme.primary
-
-    LaunchedEffect(Unit) {
-        runCatching { focusRequester.requestFocus() }
-    }
+    val palette = SonicColors
 
     Column(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxSize()
-            .background(CarbonBg)
+            .background(palette.bg)
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
-        // Auto-focused mono search bar
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(42.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(CarbonSurface)
-                    .border(1.dp, CarbonLineStrong, RoundedCornerShape(4.dp))
-                    .padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Search,
-                    contentDescription = null,
-                    tint = accent,
-                    modifier = Modifier.size(18.dp)
+            IconButton(onClick = onClose) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.cd_back), tint = palette.ink)
+            }
+            OutlinedTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                placeholder = { Text("Search songs, artists, albums...", fontSize = 14.sp, color = palette.inkMuted) },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = palette.primary) },
+                trailingIcon = {
+                    if (query.isNotEmpty()) {
+                        IconButton(onClick = { onQueryChange("") }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Clear", tint = palette.inkMuted)
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(999.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = palette.primary,
+                    unfocusedBorderColor = palette.lineStrong,
+                    focusedContainerColor = palette.surface,
+                    unfocusedContainerColor = palette.surface,
+                    focusedTextColor = palette.ink,
+                    unfocusedTextColor = palette.ink
+                ),
+                modifier = Modifier.weight(1f).testTag("search_overlay_input")
+            )
+        }
+
+        if (query.isBlank()) {
+            Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.TopCenter) {
+                EmptyStateCard(
+                    icon = Icons.Rounded.Search,
+                    title = "Search Library"
                 )
-                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                    if (query.isEmpty()) {
-                        Text(
-                            text = "INDEX SEARCH",
-                            style = TextStyle(
-                                fontFamily = MonoFont,
-                                fontSize = 13.sp,
-                                letterSpacing = 0.8.sp
-                            ),
-                            color = SlateInk
-                        )
-                    }
-                    BasicTextField(
-                        value = query,
-                        onValueChange = onQueryChange,
-                        singleLine = true,
-                        textStyle = TextStyle(
-                            fontFamily = MonoFont,
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 13.sp,
-                            color = BoneInk
-                        ),
-                        cursorBrush = SolidColor(accent),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .focusRequester(focusRequester)
-                    )
-                }
-                if (query.isNotEmpty()) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = null,
-                        tint = PewterInk,
-                        modifier = Modifier
-                            .size(18.dp)
-                            .clickable { onQueryChange("") }
-                    )
-                }
             }
-
-            SheetIconKey(icon = Icons.Rounded.Close, onClick = onClose)
-        }
-
-        Hairline(color = CarbonLine)
-
-        when {
-            query.isBlank() -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(20.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    EmptyPoster(title = "SEARCH")
-                }
+        } else if (results.isEmpty) {
+            Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.TopCenter) {
+                EmptyStateCard(
+                    icon = Icons.Rounded.Search,
+                    title = "No Matches"
+                )
             }
-
-            results.isEmpty -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(20.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    EmptyPoster(
-                        title = "NO MATCH",
-                        actionLabel = "CLEAR",
-                        onAction = { onQueryChange("") }
-                    )
-                }
-            }
-
-            else -> {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 32.dp)
-                ) {
-                    if (results.songs.isNotEmpty()) {
-                        item(key = "hdr_songs") { IndexSectionHeader("SONGS", results.songs.size) }
-                        itemsIndexed(
-                            items = results.songs,
-                            key = { _, t -> "s_${t.uriString}" }
-                        ) { idx, track ->
-                            val isCurrent = track.uriString == currentTrackUri
-                            val isFav = track.uriString in favoriteUris
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { onPlayList(results.songs, idx) }
-                                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                ArtworkBox(
-                                    uri = track.artworkUriString,
-                                    sizePx = 96,
-                                    modifier = Modifier.size(38.dp)
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = track.title,
-                                        style = MaterialTheme.typography.titleMedium.copy(fontFamily = BodyFont),
-                                        color = if (isCurrent) accent else BoneInk,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+        } else {
+            LazyColumn(
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (results.songs.isNotEmpty()) {
+                    item {
+                        SettingsGroupTitle("Songs (${results.songs.size})")
+                        Spacer(Modifier.height(6.dp))
+                        CleanCard(cornerRadius = 20.dp) {
+                            Column(modifier = Modifier.padding(6.dp)) {
+                                results.songs.forEachIndexed { idx, track ->
+                                    CleanTrackRow(
+                                        track = track,
+                                        isCurrent = false,
+                                        isPlaying = false,
+                                        showQualityBadge = showQualityBadge,
+                                        onClick = {
+                                            onPlaySong(results.songs, idx)
+                                            onClose()
+                                        },
+                                        trailing = {
+                                            TextButton(onClick = { onTrackMenu(track) }) {
+                                                Text("More", color = palette.primary, fontSize = 12.sp)
+                                            }
+                                        }
                                     )
-                                    Text(
-                                        text = track.artist.uppercase(),
-                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
-                                        color = PewterInk,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                    if (idx < results.songs.lastIndex) CleanDivider(modifier = Modifier.padding(horizontal = 12.dp))
                                 }
-                                if (isCurrent) {
-                                    MiniWaveMeter(
-                                        isPlaying = isPlaying,
-                                        color = accent,
-                                        modifier = Modifier.size(width = 16.dp, height = 14.dp)
-                                    )
-                                }
-                                Icon(
-                                    imageVector = if (isFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                                    contentDescription = null,
-                                    tint = if (isFav) accent else SlateInk,
-                                    modifier = Modifier
-                                        .size(18.dp)
-                                        .clickable { onToggleFavorite(track.uriString) }
-                                )
-                                Icon(
-                                    imageVector = Icons.Rounded.QueueMusic,
-                                    contentDescription = null,
-                                    tint = PewterInk,
-                                    modifier = Modifier
-                                        .size(18.dp)
-                                        .clickable { onAddToQueue(track) }
-                                )
-                                Icon(
-                                    imageVector = Icons.Rounded.PlaylistAdd,
-                                    contentDescription = null,
-                                    tint = PewterInk,
-                                    modifier = Modifier
-                                        .size(18.dp)
-                                        .clickable { onAddToPlaylist(track) }
-                                )
-                                Text(
-                                    text = "NEXT",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
-                                    color = PewterInk,
-                                    modifier = Modifier
-                                        .border(1.dp, CarbonLine, RoundedCornerShape(3.dp))
-                                        .clickable { onPlayNext(track) }
-                                        .padding(horizontal = 5.dp, vertical = 3.dp)
-                                )
                             }
-                            Hairline(color = CarbonLine)
-                        }
-                    }
-
-                    if (results.albums.isNotEmpty()) {
-                        item(key = "hdr_albums") { IndexSectionHeader("ALBUMS", results.albums.size) }
-                        items(
-                            items = results.albums,
-                            key = { "al_${it.id}_${it.name}" }
-                        ) { album ->
-                            SimpleIndexRow(
-                                title = album.name,
-                                meta = "${album.artist.uppercase()} · ${album.tracks.size}",
-                                artworkUri = album.artworkUriString,
-                                onClick = { if (album.tracks.isNotEmpty()) onPlayList(album.tracks, 0) }
-                            )
-                            Hairline(color = CarbonLine)
-                        }
-                    }
-
-                    if (results.artists.isNotEmpty()) {
-                        item(key = "hdr_artists") { IndexSectionHeader("ARTISTS", results.artists.size) }
-                        items(
-                            items = results.artists,
-                            key = { "ar_${it.name}" }
-                        ) { artist ->
-                            SimpleIndexRow(
-                                title = artist.name,
-                                meta = "${artist.albumCount} ALB · ${artist.tracks.size} TRK",
-                                artworkUri = artist.artworkUriString,
-                                onClick = { if (artist.tracks.isNotEmpty()) onPlayList(artist.tracks, 0) }
-                            )
-                            Hairline(color = CarbonLine)
-                        }
-                    }
-
-                    if (results.playlists.isNotEmpty()) {
-                        item(key = "hdr_playlists") { IndexSectionHeader("PLAYLISTS", results.playlists.size) }
-                        items(
-                            items = results.playlists,
-                            key = { "pl_${it.id}" }
-                        ) { playlist ->
-                            SimpleIndexRow(
-                                title = playlist.name,
-                                meta = "${playlist.tracks.size} TRK",
-                                artworkUri = playlist.tracks.firstOrNull { it.artworkUriString != null }?.artworkUriString,
-                                onClick = { if (playlist.tracks.isNotEmpty()) onPlayList(playlist.tracks, 0) }
-                            )
-                            Hairline(color = CarbonLine)
-                        }
-                    }
-
-                    if (results.folders.isNotEmpty()) {
-                        item(key = "hdr_folders") { IndexSectionHeader("FOLDERS", results.folders.size) }
-                        items(
-                            items = results.folders,
-                            key = { "fd_${it.path}" }
-                        ) { folder ->
-                            SimpleIndexRow(
-                                title = folder.name,
-                                meta = "${folder.tracks.size} TRK",
-                                artworkUri = folder.artworkUriString,
-                                onClick = { if (folder.tracks.isNotEmpty()) onPlayList(folder.tracks, 0) }
-                            )
-                            Hairline(color = CarbonLine)
                         }
                     }
                 }
@@ -391,676 +578,93 @@ fun SearchOverlay(
         }
     }
 }
-
-@Composable
-private fun IndexSectionHeader(label: String, count: Int) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(CarbonSurface)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelLarge.copy(fontFamily = MonoFont),
-            color = MaterialTheme.colorScheme.primary
-        )
-        Text(
-            text = String.format("%02d", count),
-            style = TextStyle(
-                fontFamily = MonoFont,
-                fontWeight = FontWeight.Medium,
-                fontSize = 10.sp,
-                fontFeatureSettings = "tnum"
-            ),
-            color = PewterInk
-        )
-    }
-    Hairline(color = CarbonLine)
-}
-
-@Composable
-private fun SimpleIndexRow(
-    title: String,
-    meta: String,
-    artworkUri: String?,
-    onClick: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        ArtworkBox(
-            uri = artworkUri,
-            sizePx = 96,
-            modifier = Modifier.size(38.dp)
-        )
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium.copy(fontFamily = BodyFont),
-                color = BoneInk,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = meta,
-                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
-                color = PewterInk,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
-
-// =========================================================================
-// QUEUE OVERLAY
-// =========================================================================
 
 @Composable
 fun QueueOverlay(
     queue: List<AudioTrack>,
     currentIndex: Int,
     isPlaying: Boolean,
-    onClose: () -> Unit,
+    showQualityBadge: Boolean,
     onPlayAt: (Int) -> Unit,
     onRemoveAt: (Int) -> Unit,
     onMove: (Int, Int) -> Unit,
     onShuffle: () -> Unit,
     onClear: () -> Unit,
-    modifier: Modifier = Modifier
+    onClose: () -> Unit
 ) {
     BackHandler(onBack = onClose)
-
-    val haptic = LocalHapticFeedback.current
-    val accent = MaterialTheme.colorScheme.primary
+    val palette = SonicColors
 
     Column(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxSize()
-            .background(CarbonBg)
+            .background(palette.bg)
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Text(
-                text = "QUEUE",
-                style = MaterialTheme.typography.headlineMedium.copy(fontFamily = DisplayFont),
-                color = BoneInk
-            )
-            Text(
-                text = String.format("%02d", queue.size),
-                style = TextStyle(
-                    fontFamily = MonoFont,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 12.sp,
-                    fontFeatureSettings = "tnum"
-                ),
-                color = accent
-            )
-            Spacer(Modifier.weight(1f))
-            MonoTag(
-                text = "SHUFFLE",
-                active = false,
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onShuffle()
-                }
-            )
-            MonoTag(
-                text = "CLEAR",
-                active = false,
-                accent = SignalRed,
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onClear()
-                }
-            )
-            SheetIconKey(icon = Icons.Rounded.Close, onClick = onClose)
-        }
-
-        Hairline(color = CarbonLine)
-
-        if (queue.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(20.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                EmptyPoster(title = "EMPTY QUEUE")
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 28.dp)
-            ) {
-                itemsIndexed(
-                    items = queue,
-                    key = { idx, t -> "${idx}_${t.uriString}" }
-                ) { idx, track ->
-                    val isCurrent = idx == currentIndex
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(if (isCurrent) CarbonSurface else Color.Transparent)
-                            .clickable { onPlayAt(idx) }
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier.width(24.dp),
-                            contentAlignment = Alignment.CenterStart
-                        ) {
-                            if (isCurrent) {
-                                MiniWaveMeter(
-                                    isPlaying = isPlaying,
-                                    color = accent,
-                                    modifier = Modifier.size(width = 16.dp, height = 14.dp)
-                                )
-                            } else {
-                                Text(
-                                    text = String.format("%02d", idx + 1),
-                                    style = TextStyle(
-                                        fontFamily = MonoFont,
-                                        fontSize = 11.sp,
-                                        fontFeatureSettings = "tnum"
-                                    ),
-                                    color = SlateInk
-                                )
-                            }
-                        }
-
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = track.title,
-                                style = MaterialTheme.typography.titleMedium.copy(fontFamily = BodyFont),
-                                color = if (isCurrent) accent else BoneInk,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "${track.artist.uppercase()} · ${formatDuration(track.durationMs)}",
-                                style = TextStyle(
-                                    fontFamily = MonoFont,
-                                    fontSize = 10.sp,
-                                    fontFeatureSettings = "tnum"
-                                ),
-                                color = PewterInk,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        Icon(
-                            imageVector = Icons.Rounded.ArrowUpward,
-                            contentDescription = null,
-                            tint = if (idx > 0) PewterInk else CarbonLineStrong,
-                            modifier = Modifier
-                                .size(20.dp)
-                                .clickable(enabled = idx > 0) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onMove(idx, idx - 1)
-                                }
-                        )
-                        Icon(
-                            imageVector = Icons.Rounded.ArrowDownward,
-                            contentDescription = null,
-                            tint = if (idx < queue.lastIndex) PewterInk else CarbonLineStrong,
-                            modifier = Modifier
-                                .size(20.dp)
-                                .clickable(enabled = idx < queue.lastIndex) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onMove(idx, idx + 1)
-                                }
-                        )
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = null,
-                            tint = PewterInk,
-                            modifier = Modifier
-                                .size(18.dp)
-                                .clickable {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onRemoveAt(idx)
-                                }
-                        )
-                    }
-                    Hairline(color = CarbonLine)
-                }
-            }
-        }
-    }
-}
-
-// =========================================================================
-// SETTINGS OVERLAY — Ultra-minimal 1-line rows, ZERO descriptions
-// =========================================================================
-
-@Composable
-fun SettingsOverlay(
-    settings: UserSettings,
-    networkQuality: NetworkQuality,
-    lyricsCacheCount: Int,
-    lyricsCacheBytes: Long,
-    onClose: () -> Unit,
-    onUpdate: ((UserSettings) -> UserSettings) -> Unit,
-    onClearCache: () -> Unit,
-    onRescan: () -> Unit,
-    onEnsureNotifPermission: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    BackHandler(onBack = onClose)
-
-    val haptic = LocalHapticFeedback.current
-    val accent = MaterialTheme.colorScheme.primary
-
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(CarbonBg)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(
-                text = "SETTINGS",
-                style = MaterialTheme.typography.headlineMedium.copy(fontFamily = DisplayFont),
-                color = BoneInk
-            )
-            SheetIconKey(icon = Icons.Rounded.Close, onClick = onClose)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onClose) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.cd_back), tint = palette.ink)
+                }
+                Column {
+                    Text("Playing Queue", style = TextStyle(fontFamily = DisplayFont, fontWeight = FontWeight.Bold, fontSize = 20.sp), color = palette.ink)
+                    Text("${queue.size} tracks queued", style = TextStyle(fontFamily = BodyFont, fontSize = 12.sp), color = palette.inkSecondary)
+                }
+            }
+            Row {
+                IconButton(onClick = onShuffle, enabled = queue.size > 1) {
+                    Icon(Icons.Rounded.Shuffle, contentDescription = "Shuffle queue", tint = palette.primary)
+                }
+                IconButton(onClick = onClear, enabled = queue.isNotEmpty()) {
+                    Icon(Icons.Rounded.DeleteSweep, contentDescription = "Clear queue", tint = palette.danger)
+                }
+            }
         }
 
-        Hairline(color = CarbonLine)
-
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 36.dp)
-        ) {
-            // ACCENT
-            item(key = "accent") {
-                SettingStackedRow(label = "ACCENT") {
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        AppAccentTheme.entries.forEach { theme ->
-                            val swatch = accentColorFor(theme)
-                            val selected = settings.accentTheme == theme
-                            Surface(
-                                shape = RoundedCornerShape(3.dp),
-                                color = if (selected) swatch.copy(alpha = 0.22f) else CarbonSurface,
-                                border = BorderStroke(1.dp, if (selected) swatch else CarbonLine),
-                                modifier = Modifier.clickable {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onUpdate { it.copy(accentTheme = theme) }
-                                }
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(8.dp)
-                                            .background(swatch, RoundedCornerShape(1.dp))
-                                    )
-                                    Text(
-                                        text = accentLabelFor(theme),
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontFamily = MonoFont,
-                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                        ),
-                                        color = if (selected) BoneInk else PewterInk
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // DYNAMIC COLOR
-            item(key = "dyn_color") {
-                SettingRow("DYNAMIC COLOR") {
-                    HardwareSwitch(
-                        checked = settings.dynamicArtworkAccent,
-                        onCheckedChange = { v -> onUpdate { it.copy(dynamicArtworkAccent = v) } }
-                    )
-                }
-            }
-
-            // QUALITY BADGE
-            item(key = "quality_badge") {
-                SettingRow("QUALITY BADGE") {
-                    HardwareSwitch(
-                        checked = settings.showAudioQualityBadge,
-                        onCheckedChange = { v -> onUpdate { it.copy(showAudioQualityBadge = v) } }
-                    )
-                }
-            }
-
-            // GAPLESS
-            item(key = "gapless") {
-                SettingRow("GAPLESS") {
-                    HardwareSwitch(
-                        checked = settings.gaplessPlayback,
-                        onCheckedChange = { v -> onUpdate { it.copy(gaplessPlayback = v) } }
-                    )
-                }
-            }
-
-            // CROSSFADE
-            item(key = "crossfade") {
-                SettingStackedRow(label = "CROSSFADE") {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(0, 2, 4, 6, 8).forEach { sec ->
-                            MonoTag(
-                                text = "${sec}S",
-                                active = settings.crossfadeDurationSec == sec,
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onUpdate { it.copy(crossfadeDurationSec = sec) }
-                                }
-                            )
-                        }
-                    }
-                }
-            }
-
-            // RESTORE FX
-            item(key = "restore_fx") {
-                SettingRow("RESTORE FX") {
-                    HardwareSwitch(
-                        checked = settings.autoRestoreEffects,
-                        onCheckedChange = { v -> onUpdate { it.copy(autoRestoreEffects = v) } }
-                    )
-                }
-            }
-
-            // SLOW SPEED
-            item(key = "slow_speed") {
-                SettingSliderRow(
-                    label = "SLOW SPEED",
-                    valueText = String.format("%.2fX", settings.defaultSlowedSpeed),
-                    value = settings.defaultSlowedSpeed,
-                    range = 0.50f..1.25f,
-                    onValueChange = { v -> onUpdate { it.copy(defaultSlowedSpeed = v) } }
+        if (queue.isEmpty()) {
+            Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.TopCenter) {
+                EmptyStateCard(
+                    icon = Icons.AutoMirrored.Rounded.QueueMusic,
+                    title = "Queue Empty"
                 )
             }
-
-            // SIGNAL
-            item(key = "signal") {
-                val (sigColor, sigLabel) = when (networkQuality) {
-                    NetworkQuality.FAST -> AccentEmerald to "FAST"
-                    NetworkQuality.SLOW -> AccentAmber to "SLOW"
-                    NetworkQuality.METERED -> AccentAmber to "METERED"
-                    NetworkQuality.OFFLINE -> SignalRed to "OFFLINE"
-                }
-                SettingRow("SIGNAL") {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(sigColor)
-                        )
-                        Text(
-                            text = sigLabel,
-                            style = MaterialTheme.typography.labelLarge.copy(fontFamily = MonoFont),
-                            color = sigColor
-                        )
-                    }
-                }
-            }
-
-            // DATA SAVER
-            item(key = "data_saver") {
-                SettingRow("DATA SAVER") {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(
-                            DataSaverMode.AUTO to "AUTO",
-                            DataSaverMode.ALWAYS_ON to "ON",
-                            DataSaverMode.OFF to "OFF"
-                        ).forEach { (mode, label) ->
-                            MonoTag(
-                                text = label,
-                                active = settings.dataSaverMode == mode,
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onUpdate { it.copy(dataSaverMode = mode) }
+        } else {
+            LazyColumn(
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                itemsIndexed(queue, key = { idx, t -> "${idx}_${t.uriString}" }) { idx, track ->
+                    CleanCard(cornerRadius = 16.dp) {
+                        CleanTrackRow(
+                            track = track,
+                            isCurrent = idx == currentIndex,
+                            isPlaying = isPlaying,
+                            showQualityBadge = showQualityBadge,
+                            onClick = { onPlayAt(idx) },
+                            trailing = {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (idx > 0) {
+                                        IconButton(onClick = { onMove(idx, idx - 1) }) {
+                                            Icon(Icons.Rounded.ArrowUpward, contentDescription = "Move up", tint = palette.inkSecondary, modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                    if (idx < queue.lastIndex) {
+                                        IconButton(onClick = { onMove(idx, idx + 1) }) {
+                                            Icon(Icons.Rounded.ArrowDownward, contentDescription = "Move down", tint = palette.inkSecondary, modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                    IconButton(onClick = { onRemoveAt(idx) }) {
+                                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove from queue", tint = palette.danger, modifier = Modifier.size(18.dp))
+                                    }
                                 }
-                            )
-                        }
-                    }
-                }
-            }
-
-            // LYRICS CACHE
-            item(key = "lyrics_cache") {
-                SettingRow("LYRICS CACHE") {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text(
-                            text = "$lyricsCacheCount · ${formatBytes(lyricsCacheBytes)}",
-                            style = TextStyle(
-                                fontFamily = MonoFont,
-                                fontWeight = FontWeight.Medium,
-                                fontSize = 11.sp,
-                                fontFeatureSettings = "tnum"
-                            ),
-                            color = PewterInk
-                        )
-                        MonoTag(
-                            text = "CLEAR",
-                            active = false,
-                            accent = SignalRed,
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onClearCache()
                             }
                         )
                     }
-                }
-            }
-
-            // LYRICS OFFSET
-            item(key = "lyrics_offset") {
-                SettingRow("LYRICS OFFSET") {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(3.dp))
-                            .border(1.dp, CarbonLineStrong, RoundedCornerShape(3.dp))
-                            .background(CarbonSurface)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(width = 30.dp, height = 28.dp)
-                                .clickable {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onUpdate { it.copy(defaultLyricsOffsetMs = it.defaultLyricsOffsetMs - 250L) }
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text("−", color = BoneInk, fontFamily = MonoFont, fontWeight = FontWeight.Bold)
-                        }
-                        Box(modifier = Modifier.width(1.dp).height(16.dp).background(CarbonLine))
-                        Text(
-                            text = "${if (settings.defaultLyricsOffsetMs > 0) "+" else ""}${settings.defaultLyricsOffsetMs}MS",
-                            style = TextStyle(
-                                fontFamily = MonoFont,
-                                fontSize = 11.sp,
-                                fontFeatureSettings = "tnum"
-                            ),
-                            color = if (settings.defaultLyricsOffsetMs != 0L) accent else PewterInk,
-                            modifier = Modifier.padding(horizontal = 8.dp)
-                        )
-                        Box(modifier = Modifier.width(1.dp).height(16.dp).background(CarbonLine))
-                        Box(
-                            modifier = Modifier
-                                .size(width = 30.dp, height = 28.dp)
-                                .clickable {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onUpdate { it.copy(defaultLyricsOffsetMs = it.defaultLyricsOffsetMs + 250L) }
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text("+", color = BoneInk, fontFamily = MonoFont, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-            }
-
-            // OFFLINE BADGE
-            item(key = "offline_badge") {
-                SettingRow("OFFLINE BADGE") {
-                    HardwareSwitch(
-                        checked = settings.showLyricsOfflineBadge,
-                        onCheckedChange = { v -> onUpdate { it.copy(showLyricsOfflineBadge = v) } }
-                    )
-                }
-            }
-
-            // VIS STYLE
-            item(key = "vis_style") {
-                SettingStackedRow(label = "VIS STYLE") {
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        VisualizerStyle.entries.forEach { st ->
-                            MonoTag(
-                                text = st.label.uppercase(),
-                                active = settings.visualizerStyle == st,
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onUpdate { it.copy(visualizerStyle = st) }
-                                }
-                            )
-                        }
-                    }
-                }
-            }
-
-            // VIS BG
-            item(key = "vis_bg") {
-                SettingStackedRow(label = "VIS BG") {
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        VisualizerBackground.entries.forEach { bg ->
-                            MonoTag(
-                                text = bg.label.uppercase(),
-                                active = settings.visualizerBackground == bg,
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onUpdate { it.copy(visualizerBackground = bg) }
-                                }
-                            )
-                        }
-                    }
-                }
-            }
-
-            // SENSITIVITY
-            item(key = "sensitivity") {
-                SettingSliderRow(
-                    label = "SENSITIVITY",
-                    valueText = String.format("%.2fX", settings.visualizerSensitivity),
-                    value = settings.visualizerSensitivity,
-                    range = 0.50f..2.50f,
-                    onValueChange = { v -> onUpdate { it.copy(visualizerSensitivity = v) } }
-                )
-            }
-
-            // CLOCK
-            item(key = "clock") {
-                SettingRow("CLOCK") {
-                    HardwareSwitch(
-                        checked = settings.showVisualizerClock,
-                        onCheckedChange = { v -> onUpdate { it.copy(showVisualizerClock = v) } }
-                    )
-                }
-            }
-
-            // KEEP ON
-            item(key = "keep_on") {
-                SettingRow("KEEP ON") {
-                    HardwareSwitch(
-                        checked = settings.keepScreenOnVisualizer,
-                        onCheckedChange = { v -> onUpdate { it.copy(keepScreenOnVisualizer = v) } }
-                    )
-                }
-            }
-
-            // NOTIFICATIONS
-            item(key = "notifications") {
-                SettingRow("NOTIFICATIONS") {
-                    HardwareSwitch(
-                        checked = settings.notificationOverlayEnabled,
-                        onCheckedChange = { v ->
-                            if (v) onEnsureNotifPermission()
-                            onUpdate { it.copy(notificationOverlayEnabled = v) }
-                        }
-                    )
-                }
-            }
-
-            // LIBRARY
-            item(key = "library") {
-                SettingRow("LIBRARY") {
-                    MonoTag(
-                        text = "RESCAN",
-                        active = true,
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onRescan()
-                        }
-                    )
-                }
-            }
-
-            // Tiny mono footer
-            item(key = "footer") {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 24.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "SONICFLOW · 02",
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
-                        color = SlateInk
-                    )
                 }
             }
         }
@@ -1068,292 +672,143 @@ fun SettingsOverlay(
 }
 
 @Composable
-private fun SettingRow(
-    label: String,
-    control: @Composable () -> Unit
+fun TrackOptionsDialog(
+    track: AudioTrack,
+    isFavorite: Boolean,
+    onDismiss: () -> Unit,
+    onPlayNow: () -> Unit,
+    onPlayNext: () -> Unit,
+    onAddToQueue: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onAddToPlaylist: () -> Unit
 ) {
+    val palette = SonicColors
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = palette.surface,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                ArtworkBox(uriString = track.artworkUriString, contentDescription = track.title, cornerRadius = 12.dp, modifier = Modifier.size(44.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(track.title, style = TextStyle(fontFamily = DisplayFont, fontWeight = FontWeight.Bold, fontSize = 15.sp), color = palette.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("${track.artist} • ${formatDuration(track.durationMs)}", style = TextStyle(fontFamily = BodyFont, fontSize = 12.sp), color = palette.inkSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                DialogActionLine(Icons.Rounded.PlayArrow, "Play Now", palette.primary) { onPlayNow(); onDismiss() }
+                DialogActionLine(Icons.AutoMirrored.Rounded.QueueMusic, "Play Next", palette.ink) { onPlayNext(); onDismiss() }
+                DialogActionLine(Icons.AutoMirrored.Rounded.PlaylistPlay, "Add to Queue", palette.ink) { onAddToQueue(); onDismiss() }
+                DialogActionLine(
+                    if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                    if (isFavorite) "Remove from Favorites" else "Add to Favorites",
+                    palette.chipCoral
+                ) { onToggleFavorite(); onDismiss() }
+                DialogActionLine(Icons.AutoMirrored.Rounded.PlaylistAdd, "Add to Playlist", palette.primary) { onAddToPlaylist(); onDismiss() }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close", color = palette.primary)
+            }
+        }
+    )
+}
+
+@Composable
+private fun DialogActionLine(icon: ImageVector, label: String, tint: Color, onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 54.dp)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .height(48.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelLarge.copy(fontFamily = MonoFont),
-            color = BoneInk
-        )
-        control()
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+        Text(label, style = TextStyle(fontFamily = BodyFont, fontWeight = FontWeight.Medium, fontSize = 14.sp), color = SonicColors.ink)
     }
-    Hairline(color = CarbonLine)
 }
-
-@Composable
-private fun SettingStackedRow(
-    label: String,
-    content: @Composable () -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelLarge.copy(fontFamily = MonoFont),
-            color = BoneInk
-        )
-        content()
-    }
-    Hairline(color = CarbonLine)
-}
-
-@Composable
-private fun SettingSliderRow(
-    label: String,
-    valueText: String,
-    value: Float,
-    range: ClosedFloatingPointRange<Float>,
-    onValueChange: (Float) -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge.copy(fontFamily = MonoFont),
-                color = BoneInk
-            )
-            Text(
-                text = valueText,
-                style = TextStyle(
-                    fontFamily = MonoFont,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 11.sp,
-                    fontFeatureSettings = "tnum"
-                ),
-                color = MaterialTheme.colorScheme.primary
-            )
-        }
-        HardwareSlider(
-            value = value,
-            onValueChange = onValueChange,
-            valueRange = range
-        )
-    }
-    Hairline(color = CarbonLine)
-}
-
-// =========================================================================
-// PLAYLIST DIALOGS
-// =========================================================================
 
 @Composable
 fun PlaylistNameDialog(
     title: String,
-    initial: String = "",
+    initialName: String = "",
+    confirmLabel: String = "Save",
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit
 ) {
-    var name by remember(initial) { mutableStateOf(initial) }
-    val accent = MaterialTheme.colorScheme.primary
-    val focusRequester = remember { FocusRequester() }
-
-    LaunchedEffect(Unit) {
-        runCatching { focusRequester.requestFocus() }
-    }
-
-    Dialog(
+    var name by remember { mutableStateOf(initialName) }
+    val palette = SonicColors
+    AlertDialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .clip(RoundedCornerShape(4.dp))
-                .background(CarbonSurface)
-                .border(1.dp, CarbonLineStrong, RoundedCornerShape(4.dp))
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+        containerColor = palette.surface,
+        title = { Text(title, style = TextStyle(fontFamily = DisplayFont, fontWeight = FontWeight.Bold, fontSize = 18.sp), color = palette.ink) },
+        text = {
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                placeholder = { Text("Playlist name") },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = palette.primary,
+                    unfocusedBorderColor = palette.lineStrong,
+                    focusedTextColor = palette.ink,
+                    unfocusedTextColor = palette.ink
+                ),
+                modifier = Modifier.fillMaxWidth()
+            )
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel", color = palette.inkSecondary) }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { if (name.isNotBlank()) onConfirm(name.trim()) },
+                enabled = name.isNotBlank()
             ) {
-                Text(
-                    text = title.uppercase(),
-                    style = MaterialTheme.typography.labelLarge.copy(fontFamily = MonoFont),
-                    color = BoneInk
-                )
-                SheetIconKey(icon = Icons.Rounded.Close, onClick = onDismiss)
-            }
-
-            Hairline(color = CarbonLine)
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(44.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(CarbonBg)
-                    .border(1.dp, CarbonLineStrong, RoundedCornerShape(4.dp))
-                    .padding(horizontal = 12.dp),
-                contentAlignment = Alignment.CenterStart
-            ) {
-                if (name.isEmpty()) {
-                    Text(
-                        text = "NAME",
-                        style = TextStyle(fontFamily = MonoFont, fontSize = 13.sp),
-                        color = SlateInk
-                    )
-                }
-                BasicTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    singleLine = true,
-                    textStyle = TextStyle(
-                        fontFamily = MonoFont,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 13.sp,
-                        color = BoneInk
-                    ),
-                    cursorBrush = SolidColor(accent),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .focusRequester(focusRequester)
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                IndustrialButton(
-                    label = "CANCEL",
-                    onClick = onDismiss,
-                    primary = false,
-                    modifier = Modifier.weight(1f)
-                )
-                IndustrialButton(
-                    label = "OK",
-                    onClick = {
-                        val trimmed = name.trim()
-                        if (trimmed.isNotEmpty()) onConfirm(trimmed)
-                    },
-                    primary = true,
-                    modifier = Modifier.weight(1f)
-                )
+                Text(confirmLabel, color = palette.primary, fontWeight = FontWeight.Bold)
             }
         }
-    }
+    )
 }
 
 @Composable
 fun PickPlaylistDialog(
-    track: AudioTrack,
     playlists: List<Playlist>,
     onDismiss: () -> Unit,
     onPick: (Playlist) -> Unit,
     onCreateNew: () -> Unit
 ) {
-    Dialog(
+    val palette = SonicColors
+    AlertDialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .clip(RoundedCornerShape(4.dp))
-                .background(CarbonSurface)
-                .border(1.dp, CarbonLineStrong, RoundedCornerShape(4.dp))
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "ADD TO PLAYLIST",
-                        style = MaterialTheme.typography.labelLarge.copy(fontFamily = MonoFont),
-                        color = BoneInk
-                    )
-                    Text(
-                        text = track.title.uppercase(),
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
-                        color = PewterInk,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                SheetIconKey(icon = Icons.Rounded.Close, onClick = onDismiss)
-            }
-
-            Hairline(color = CarbonLine)
-
-            if (playlists.isNotEmpty()) {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 260.dp)
-                ) {
-                    items(playlists, key = { it.id }) { pl ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onPick(pl) }
-                                .padding(vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = pl.name,
-                                style = MaterialTheme.typography.titleMedium.copy(fontFamily = BodyFont),
-                                color = BoneInk,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Text(
-                                text = String.format("%02d", pl.tracks.size),
-                                style = TextStyle(
-                                    fontFamily = MonoFont,
-                                    fontSize = 11.sp,
-                                    fontFeatureSettings = "tnum"
-                                ),
-                                color = PewterInk
-                            )
+        containerColor = palette.surface,
+        title = { Text("Add to Playlist", style = TextStyle(fontFamily = DisplayFont, fontWeight = FontWeight.Bold, fontSize = 18.sp), color = palette.ink) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (playlists.isEmpty()) {
+                    Text("No playlists yet. Create one to get started.", style = TextStyle(fontFamily = BodyFont, fontSize = 13.sp), color = palette.inkSecondary)
+                } else {
+                    playlists.forEach { pl ->
+                        DialogActionLine(Icons.AutoMirrored.Rounded.PlaylistPlay, "${pl.name} (${pl.tracks.size})", palette.primary) {
+                            onPick(pl)
                         }
-                        Hairline(color = CarbonLine)
                     }
                 }
             }
-
-            IndustrialButton(
-                label = "NEW PLAYLIST",
-                onClick = onCreateNew,
-                primary = true,
-                icon = Icons.Rounded.Add,
-                modifier = Modifier.fillMaxWidth()
-            )
+        },
+        dismissButton = {
+            TextButton(onClick = onCreateNew) { Text("New Playlist", color = palette.primary) }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close", color = palette.inkSecondary) }
         }
-    }
+    )
 }
 
 @Composable
@@ -1361,153 +816,41 @@ fun PickTracksDialog(
     playlistName: String,
     allTracks: List<AudioTrack>,
     onDismiss: () -> Unit,
-    onAdd: (List<AudioTrack>) -> Unit
+    onPick: (AudioTrack) -> Unit
 ) {
-    val selected = remember { mutableStateListOf<String>() }
-    val accent = MaterialTheme.colorScheme.primary
-
-    Dialog(
+    val palette = SonicColors
+    AlertDialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 28.dp)
-                .clip(RoundedCornerShape(4.dp))
-                .background(CarbonSurface)
-                .border(1.dp, CarbonLineStrong, RoundedCornerShape(4.dp))
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = playlistName.uppercase(),
-                        style = MaterialTheme.typography.labelLarge.copy(fontFamily = MonoFont),
-                        color = BoneInk,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "${selected.size} SELECTED",
-                        style = TextStyle(
-                            fontFamily = MonoFont,
-                            fontSize = 10.sp,
-                            fontFeatureSettings = "tnum"
-                        ),
-                        color = accent
-                    )
-                }
-                SheetIconKey(icon = Icons.Rounded.Close, onClick = onDismiss)
-            }
-
-            Hairline(color = CarbonLine)
-
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 360.dp)
-            ) {
-                items(allTracks, key = { it.uriString }) { track ->
-                    val isChecked = track.uriString in selected
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                if (isChecked) selected.remove(track.uriString)
-                                else selected.add(track.uriString)
-                            }
-                            .padding(vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Box(
+        containerColor = palette.surface,
+        title = { Text("Add to $playlistName", style = TextStyle(fontFamily = DisplayFont, fontWeight = FontWeight.Bold, fontSize = 17.sp), color = palette.ink) },
+        text = {
+            if (allTracks.isEmpty()) {
+                Text("No songs in your library yet.", color = palette.inkSecondary)
+            } else {
+                LazyColumn(modifier = Modifier.heightIn(max = 320.dp)) {
+                    items(allTracks, key = { it.uriString }) { track ->
+                        Row(
                             modifier = Modifier
-                                .size(20.dp)
-                                .clip(RoundedCornerShape(3.dp))
-                                .background(if (isChecked) accent else CarbonBg)
-                                .border(1.dp, if (isChecked) accent else CarbonLineStrong, RoundedCornerShape(3.dp)),
-                            contentAlignment = Alignment.Center
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onPick(track) }
+                                .padding(horizontal = 6.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            if (isChecked) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Check,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.size(14.dp)
-                                )
+                            ArtworkBox(uriString = track.artworkUriString, contentDescription = track.title, cornerRadius = 10.dp, modifier = Modifier.size(40.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(track.title, style = TextStyle(fontFamily = BodyFont, fontWeight = FontWeight.SemiBold, fontSize = 13.sp), color = palette.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(track.artist, style = TextStyle(fontFamily = BodyFont, fontSize = 11.sp), color = palette.inkSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = track.title,
-                                style = MaterialTheme.typography.titleMedium.copy(fontFamily = BodyFont),
-                                color = BoneInk,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = track.artist.uppercase(),
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
-                                color = PewterInk,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, contentDescription = "Add", tint = palette.primary)
                         }
                     }
-                    Hairline(color = CarbonLine)
                 }
             }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                IndustrialButton(
-                    label = "CANCEL",
-                    onClick = onDismiss,
-                    primary = false,
-                    modifier = Modifier.weight(1f)
-                )
-                IndustrialButton(
-                    label = "ADD (${selected.size})",
-                    onClick = {
-                        val chosen = allTracks.filter { it.uriString in selected }
-                        if (chosen.isNotEmpty()) onAdd(chosen) else onDismiss()
-                    },
-                    primary = true,
-                    modifier = Modifier.weight(1f)
-                )
-            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Done", color = palette.primary) }
         }
-    }
-}
-
-@Composable
-private fun SheetIconKey(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    onClick: () -> Unit
-) {
-    Surface(
-        shape = RoundedCornerShape(4.dp),
-        color = CarbonSurface,
-        border = BorderStroke(1.dp, CarbonLine),
-        modifier = Modifier
-            .size(36.dp)
-            .clickable(onClick = onClick)
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = BoneInk,
-                modifier = Modifier.size(18.dp)
-            )
-        }
-    }
+    )
 }

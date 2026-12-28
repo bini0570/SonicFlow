@@ -2,7 +2,6 @@ package com.example.ui
 
 import android.app.Application
 import android.database.ContentObserver
-import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
@@ -10,14 +9,13 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.VelvetWaveApplication
 import com.example.audio.PlaybackUiState
-import com.example.data.remote.OnlineLyricsResult
 import com.example.model.AlbumGroup
 import com.example.model.AppAccentTheme
+import com.example.model.AppThemeMode
 import com.example.model.ArtistGroup
 import com.example.model.AudioEffectPreset
 import com.example.model.AudioEffectsState
 import com.example.model.AudioTrack
-import com.example.model.DataSaverMode
 import com.example.model.DspTelemetry
 import com.example.model.EQ_BAND_COUNT
 import com.example.model.EqPreset
@@ -25,20 +23,14 @@ import com.example.model.FolderGroup
 import com.example.model.GenreGroup
 import com.example.model.LibraryLayoutMode
 import com.example.model.LibrarySortOption
-import com.example.model.LrcParser
-import com.example.model.LyricsLookupStatus
-import com.example.model.LyricsUiState
-import com.example.model.NetworkQuality
 import com.example.model.Playlist
 import com.example.model.ReverbMode
-import com.example.model.TrackLyrics
 import com.example.model.UserSettings
 import com.example.model.VisualizerBackground
 import com.example.model.VisualizerFrame
 import com.example.model.VisualizerStyle
 import com.example.model.normalizeEqBands
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -46,14 +38,12 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
 data class IndexSearchResults(
@@ -68,14 +58,19 @@ data class IndexSearchResults(
         get() = songs.isEmpty() && artists.isEmpty() && albums.isEmpty() && playlists.isEmpty() && folders.isEmpty()
 }
 
-@OptIn(ExperimentalCoroutinesApi::class)
+private data class LibrarySnapshot(
+    val tracks: List<AudioTrack>,
+    val artists: List<ArtistGroup>,
+    val albums: List<AlbumGroup>,
+    val playlists: List<Playlist>,
+    val folders: List<FolderGroup>
+)
+
 class SonicViewModel(application: Application) : AndroidViewModel(application) {
 
     private val app = application as VelvetWaveApplication
     private val scanner = app.localMusicScanner
     private val repository = app.musicRepository
-    private val onlineLyrics = app.onlineLyricsRepository
-    private val connectivity = app.networkConnectivityMonitor
     private val prefs = app.preferencesRepository
     private val playback = app.playbackController
     private val dsp = app.dspProcessor
@@ -88,7 +83,6 @@ class SonicViewModel(application: Application) : AndroidViewModel(application) {
     val isScanning: StateFlow<Boolean> = _isScanning.asStateFlow()
 
     private val _rawTracks = MutableStateFlow<List<AudioTrack>>(emptyList())
-    private val _importedTracks = MutableStateFlow<List<AudioTrack>>(emptyList())
 
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
@@ -97,6 +91,10 @@ class SonicViewModel(application: Application) : AndroidViewModel(application) {
     val sortOption: StateFlow<LibrarySortOption> = _sortOption.asStateFlow()
 
     val playbackState: StateFlow<PlaybackUiState> = playback.playbackState
+
+    val playbackError: StateFlow<String?> = playback.playbackState
+        .map { it.lastErrorMessage }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     private val _effectsState = MutableStateFlow(AudioEffectsState())
     val effectsState: StateFlow<AudioEffectsState> = _effectsState.asStateFlow()
@@ -110,21 +108,6 @@ class SonicViewModel(application: Application) : AndroidViewModel(application) {
     private val _visualizerFrame = MutableStateFlow(VisualizerFrame.EMPTY)
     val visualizerFrame: StateFlow<VisualizerFrame> = _visualizerFrame.asStateFlow()
 
-    val networkQuality: StateFlow<NetworkQuality> = connectivity.networkQuality
-
-    val isLowBandwidth: StateFlow<Boolean> = combine(
-        connectivity.networkQuality,
-        _settings.map { it.dataSaverMode }.distinctUntilChanged()
-    ) { _, mode ->
-        connectivity.shouldUseDataSaver(mode)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
-
-    val lyricsCacheCount: StateFlow<Int> = repository.countCachedLyrics()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
-
-    private val _lyricsCacheBytes = MutableStateFlow(0L)
-    val lyricsCacheBytes: StateFlow<Long> = _lyricsCacheBytes.asStateFlow()
-
     val playlists: StateFlow<List<Playlist>> = repository.playlists
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -134,15 +117,22 @@ class SonicViewModel(application: Application) : AndroidViewModel(application) {
     val favoriteUris: StateFlow<Set<String>> = prefs.favoriteUris
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
 
-    val tracks: StateFlow<List<AudioTrack>> = combine(_rawTracks, _importedTracks, _sortOption) { scanned, imported, sort ->
-        val merged = (imported + scanned).distinctBy { it.uriString }
+    val tracks: StateFlow<List<AudioTrack>> = combine(_rawTracks, _sortOption) { scanned, sort ->
         when (sort) {
-            LibrarySortOption.TITLE -> merged.sortedBy { it.title.lowercase() }
-            LibrarySortOption.ARTIST -> merged.sortedBy { it.artist.lowercase() }
-            LibrarySortOption.DURATION -> merged.sortedByDescending { it.durationMs }
-            LibrarySortOption.RECENTLY_ADDED -> merged.sortedByDescending { it.dateAddedSec }
+            LibrarySortOption.TITLE -> scanned.sortedBy { it.title.lowercase() }
+            LibrarySortOption.ARTIST -> scanned.sortedBy { it.artist.lowercase() }
+            LibrarySortOption.DURATION -> scanned.sortedByDescending { it.durationMs }
+            LibrarySortOption.RECENTLY_ADDED -> scanned.sortedByDescending { it.dateAddedSec }
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val favorites: StateFlow<List<AudioTrack>> = combine(tracks, favoriteUris) { all, favs ->
+        all.filter { it.uriString in favs }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val totalDurationMs: StateFlow<Long> = tracks
+        .map { list -> list.sumOf { it.durationMs.coerceAtLeast(0L) } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
 
     val albums: StateFlow<List<AlbumGroup>> = tracks.map { list ->
         list.groupBy { it.album to it.albumId }
@@ -197,104 +187,31 @@ class SonicViewModel(application: Application) : AndroidViewModel(application) {
             .sortedBy { it.name.lowercase() }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val searchResults: StateFlow<IndexSearchResults> = combine(
-        _searchQuery, tracks, artists, albums, playlists, folders
-    ) { arr ->
-        val q = (arr[0] as String).trim().lowercase()
+    private val librarySnapshot = combine(tracks, artists, albums, playlists, folders) { t, ar, al, pl, f ->
+        LibrarySnapshot(tracks = t, artists = ar, albums = al, playlists = pl, folders = f)
+    }
+
+    val searchResults: StateFlow<IndexSearchResults> = combine(_searchQuery, librarySnapshot) { rawQuery, snap ->
+        val q = rawQuery.trim().lowercase()
         if (q.isEmpty()) return@combine IndexSearchResults()
-        @Suppress("UNCHECKED_CAST")
-        val allTracks = arr[1] as List<AudioTrack>
-        @Suppress("UNCHECKED_CAST")
-        val allArtists = arr[2] as List<ArtistGroup>
-        @Suppress("UNCHECKED_CAST")
-        val allAlbums = arr[3] as List<AlbumGroup>
-        @Suppress("UNCHECKED_CAST")
-        val allPlaylists = arr[4] as List<Playlist>
-        @Suppress("UNCHECKED_CAST")
-        val allFolders = arr[5] as List<FolderGroup>
         IndexSearchResults(
             query = q,
-            songs = allTracks.filter {
+            songs = snap.tracks.filter {
                 it.title.lowercase().contains(q) ||
                     it.artist.lowercase().contains(q) ||
                     it.album.lowercase().contains(q)
             },
-            artists = allArtists.filter { it.name.lowercase().contains(q) },
-            albums = allAlbums.filter { it.name.lowercase().contains(q) || it.artist.lowercase().contains(q) },
-            playlists = allPlaylists.filter { it.name.lowercase().contains(q) },
-            folders = allFolders.filter { it.name.lowercase().contains(q) || it.path.lowercase().contains(q) }
+            artists = snap.artists.filter { it.name.lowercase().contains(q) },
+            albums = snap.albums.filter { it.name.lowercase().contains(q) || it.artist.lowercase().contains(q) },
+            playlists = snap.playlists.filter { it.name.lowercase().contains(q) },
+            folders = snap.folders.filter { it.name.lowercase().contains(q) || it.path.lowercase().contains(q) }
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), IndexSearchResults())
-
-    private val _sidecarLyrics = MutableStateFlow<Map<String, String>>(emptyMap())
-    private val _lookupStatuses = MutableStateFlow<Map<String, LyricsLookupStatus>>(emptyMap())
-    private val _sourceLabels = MutableStateFlow<Map<String, String>>(emptyMap())
-    private val attemptedUris = mutableSetOf<String>()
-
-    val currentLyrics: StateFlow<TrackLyrics?> = playbackState
-        .map { it.currentTrack }
-        .distinctUntilChanged { a, b -> a?.uriString == b?.uriString }
-        .flatMapLatest { track ->
-            if (track == null) flowOf(null)
-            else combine(repository.observeTrackLyrics(track.uriString), _sidecarLyrics, _settings) { saved, sidecar, cfg ->
-                when {
-                    saved != null -> LrcParser.parse(track.uriString, saved.rawLyrics, saved.offsetMs, true)
-                    !sidecar[track.uriString].isNullOrBlank() ->
-                        LrcParser.parse(track.uriString, sidecar[track.uriString]!!, cfg.defaultLyricsOffsetMs, true)
-                    else -> TrackLyrics(track.uriString, "", emptyList(), false, cfg.defaultLyricsOffsetMs, false)
-                }
-            }
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
-
-    val lyricsUiState: StateFlow<LyricsUiState> = combine(
-        playbackState.map { it.currentTrack }.distinctUntilChanged { a, b -> a?.uriString == b?.uriString },
-        currentLyrics,
-        _lookupStatuses,
-        _sourceLabels,
-        connectivity.isOnline,
-        isLowBandwidth
-    ) { arr ->
-        val track = arr[0] as AudioTrack?
-        val lyrics = arr[1] as TrackLyrics?
-        @Suppress("UNCHECKED_CAST")
-        val statuses = arr[2] as Map<String, LyricsLookupStatus>
-        @Suppress("UNCHECKED_CAST")
-        val labels = arr[3] as Map<String, String>
-        val online = arr[4] as Boolean
-        val lowBw = arr[5] as Boolean
-        if (track == null) return@combine LyricsUiState(isOnline = online, isLowBandwidth = lowBw)
-        val hasLines = lyrics != null && lyrics.lines.isNotEmpty()
-        val rawStatus = statuses[track.uriString]
-        val status = when {
-            rawStatus == LyricsLookupStatus.FETCHING_ONLINE -> LyricsLookupStatus.FETCHING_ONLINE
-            rawStatus == LyricsLookupStatus.RETRYING_SLOW_NETWORK -> LyricsLookupStatus.RETRYING_SLOW_NETWORK
-            hasLines -> LyricsLookupStatus.LOADED
-            else -> rawStatus ?: if (online) LyricsLookupStatus.IDLE else LyricsLookupStatus.OFFLINE_UNAVAILABLE
-        }
-        val label = labels[track.uriString] ?: when {
-            hasLines && lyrics?.isSynced == true -> "SYNCED"
-            hasLines -> "TEXT"
-            else -> null
-        }
-        LyricsUiState(
-            trackUri = track.uriString,
-            trackTitle = track.title,
-            trackArtist = track.artist,
-            lyrics = lyrics,
-            isLoading = status == LyricsLookupStatus.FETCHING_ONLINE ||
-                status == LyricsLookupStatus.RETRYING_SLOW_NETWORK,
-            isOnline = online,
-            isLowBandwidth = lowBw,
-            status = status,
-            sourceLabel = label
-        )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LyricsUiState())
 
     private var visJob: Job? = null
     private var telJob: Job? = null
     private var scanJob: Job? = null
-    private var lyricsJob: Job? = null
+    private val subLock = Any()
     private var visSubs = 0
     private var telSubs = 0
     private var observerRegistered = false
@@ -316,37 +233,12 @@ class SonicViewModel(application: Application) : AndroidViewModel(application) {
                 _effectsState.value = fx
                 app.currentEffectsState.value = fx
                 playback.applyEffects(fx)
-                refreshCacheBytes()
             }
         }
         viewModelScope.launch {
             prefs.userSettings.collect { s ->
                 _settings.value = s
                 playback.setCrossfadeDurationSec(s.crossfadeDurationSec)
-            }
-        }
-        viewModelScope.launch {
-            playbackState
-                .map { it.currentTrack }
-                .distinctUntilChanged { a, b -> a?.uriString == b?.uriString }
-                .collect { track ->
-                    if (track != null) resolveLyrics(track)
-                }
-        }
-        viewModelScope.launch {
-            connectivity.isOnline.collect { online ->
-                if (!online) return@collect
-                val track = playbackState.value.currentTrack ?: return@collect
-                val saved = repository.getTrackLyrics(track.uriString)
-                val sidecar = _sidecarLyrics.value[track.uriString]
-                val st = _lookupStatuses.value[track.uriString]
-                if (saved == null && sidecar.isNullOrBlank() &&
-                    (st == null || st == LyricsLookupStatus.IDLE ||
-                        st == LyricsLookupStatus.OFFLINE_UNAVAILABLE ||
-                        st == LyricsLookupStatus.ERROR)
-                ) {
-                    fetchLyrics(track, force = false)
-                }
             }
         }
     }
@@ -371,7 +263,11 @@ class SonicViewModel(application: Application) : AndroidViewModel(application) {
         visJob?.cancel()
         telJob?.cancel()
         scanJob?.cancel()
-        lyricsJob?.cancel()
+        synchronized(subLock) {
+            visSubs = 0
+            telSubs = 0
+            dsp.visualizerSubscribers.set(0)
+        }
         if (observerRegistered) {
             runCatching { app.contentResolver.unregisterContentObserver(mediaObserver) }
             observerRegistered = false
@@ -383,23 +279,18 @@ class SonicViewModel(application: Application) : AndroidViewModel(application) {
         scanJob?.cancel()
         scanJob = viewModelScope.launch {
             if (!silent) _isScanning.value = true
-            val scanned = runCatching { scanner.scanDeviceMusic() }.getOrDefault(emptyList())
+            val scanned = withContext(Dispatchers.IO) {
+                runCatching { scanner.scanDeviceMusic() }.getOrDefault(emptyList())
+            }
             if (scanned != _rawTracks.value) _rawTracks.value = scanned
             _isScanning.value = false
-        }
-    }
-
-    fun importAudioFile(uri: Uri) {
-        viewModelScope.launch {
-            val track = scanner.extractTrackFromUri(uri) ?: return@launch
-            _importedTracks.value = (_importedTracks.value + track).distinctBy { it.uriString }
-            playback.playSingleTrack(track)
         }
     }
 
     fun setSearchQuery(q: String) { _searchQuery.value = q }
     fun setSortOption(o: LibrarySortOption) { _sortOption.value = o }
     fun setLayoutMode(m: LibraryLayoutMode) = updateSettings { it.copy(libraryLayoutMode = m) }
+    fun dismissPlaybackError() = playback.clearError()
 
     // Playback
     fun playList(list: List<AudioTrack>, index: Int) = playback.playTracks(list, index, false)
@@ -419,119 +310,9 @@ class SonicViewModel(application: Application) : AndroidViewModel(application) {
     fun cycleRepeat() = playback.cycleRepeatMode()
     fun toggleFavorite(uri: String) { viewModelScope.launch { prefs.toggleFavorite(uri) } }
 
-    // Lyrics
-    private suspend fun resolveLyrics(track: AudioTrack) {
-        val saved = repository.getTrackLyrics(track.uriString)
-        if (saved != null && saved.rawLyrics.isNotBlank()) {
-            _lookupStatuses.value = _lookupStatuses.value + (track.uriString to LyricsLookupStatus.LOADED)
-            return
-        }
-        if (track.uriString !in _sidecarLyrics.value) {
-            val lrc = scanner.findSidecarLrcLyrics(track)
-            if (!lrc.isNullOrBlank()) {
-                _sidecarLyrics.value = _sidecarLyrics.value + (track.uriString to lrc)
-                _lookupStatuses.value = _lookupStatuses.value + (track.uriString to LyricsLookupStatus.LOADED)
-                _sourceLabels.value = _sourceLabels.value + (track.uriString to "LOCAL LRC")
-                return
-            }
-        }
-        fetchLyrics(track, force = false)
-    }
-
-    fun retryLyrics() {
-        val track = playbackState.value.currentTrack ?: return
-        fetchLyrics(track, force = true)
-    }
-
-    private fun fetchLyrics(track: AudioTrack, force: Boolean) {
-        if (!force && track.uriString in attemptedUris) return
-        if (!connectivity.isCurrentlyOnline()) {
-            _lookupStatuses.value = _lookupStatuses.value + (track.uriString to LyricsLookupStatus.OFFLINE_UNAVAILABLE)
-            return
-        }
-        val lowBw = connectivity.shouldUseDataSaver(_settings.value.dataSaverMode)
-        attemptedUris.add(track.uriString)
-        lyricsJob?.cancel()
-        lyricsJob = viewModelScope.launch {
-            _lookupStatuses.value = _lookupStatuses.value + (track.uriString to LyricsLookupStatus.FETCHING_ONLINE)
-            try {
-                when (val res = onlineLyrics.fetchAndCacheLyrics(
-                    track = track,
-                    defaultOffsetMs = _settings.value.defaultLyricsOffsetMs,
-                    lowBandwidth = lowBw,
-                    forceRefresh = force,
-                    onRetrying = {
-                        _lookupStatuses.value = _lookupStatuses.value +
-                            (track.uriString to LyricsLookupStatus.RETRYING_SLOW_NETWORK)
-                    }
-                )) {
-                    is OnlineLyricsResult.Found -> {
-                        _lookupStatuses.value = _lookupStatuses.value + (track.uriString to LyricsLookupStatus.LOADED)
-                        _sourceLabels.value = _sourceLabels.value + (track.uriString to res.sourceLabel.uppercase())
-                        refreshCacheBytes()
-                    }
-                    OnlineLyricsResult.Offline -> {
-                        attemptedUris.remove(track.uriString)
-                        _lookupStatuses.value = _lookupStatuses.value + (track.uriString to LyricsLookupStatus.OFFLINE_UNAVAILABLE)
-                    }
-                    OnlineLyricsResult.NotFound -> {
-                        _lookupStatuses.value = _lookupStatuses.value + (track.uriString to LyricsLookupStatus.NOT_FOUND)
-                    }
-                    is OnlineLyricsResult.Error -> {
-                        attemptedUris.remove(track.uriString)
-                        _lookupStatuses.value = _lookupStatuses.value + (track.uriString to LyricsLookupStatus.ERROR)
-                    }
-                }
-            } catch (ce: CancellationException) {
-                attemptedUris.remove(track.uriString)
-                throw ce
-            }
-        }
-    }
-
-    fun saveLyrics(trackUri: String, raw: String) {
-        viewModelScope.launch {
-            val trimmed = raw.trim()
-            if (trimmed.isEmpty()) {
-                repository.deleteTrackLyrics(trackUri)
-                _lookupStatuses.value = _lookupStatuses.value + (trackUri to LyricsLookupStatus.IDLE)
-                _sourceLabels.value = _sourceLabels.value - trackUri
-            } else {
-                val off = currentLyrics.value?.offsetMs ?: _settings.value.defaultLyricsOffsetMs
-                repository.saveTrackLyrics(trackUri, trimmed, off)
-                _lookupStatuses.value = _lookupStatuses.value + (trackUri to LyricsLookupStatus.LOADED)
-                _sourceLabels.value = _sourceLabels.value + (trackUri to "SAVED")
-            }
-            refreshCacheBytes()
-        }
-    }
-
-    fun adjustLyricsOffset(deltaMs: Long) {
-        val cur = currentLyrics.value ?: return
-        val next = (cur.offsetMs + deltaMs).coerceIn(-5000L, 5000L)
-        viewModelScope.launch {
-            val saved = repository.getTrackLyrics(cur.trackUri)
-            when {
-                saved != null -> repository.updateLyricsOffset(cur.trackUri, next)
-                cur.rawText.isNotBlank() -> repository.saveTrackLyrics(cur.trackUri, cur.rawText, next)
-                else -> updateSettings { it.copy(defaultLyricsOffsetMs = next) }
-            }
-        }
-    }
-
-    fun clearLyricsCache() {
-        viewModelScope.launch {
-            repository.deleteAllLyrics()
-            attemptedUris.clear()
-            _lookupStatuses.value = emptyMap()
-            _sourceLabels.value = emptyMap()
-            refreshCacheBytes()
-        }
-    }
-
-    private fun refreshCacheBytes() {
-        viewModelScope.launch {
-            _lyricsCacheBytes.value = runCatching { repository.getTotalLyricsBytes() }.getOrDefault(0L)
+    fun clearHistory() {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { repository.clearRecentlyPlayed() }
         }
     }
 
@@ -643,30 +424,38 @@ class SonicViewModel(application: Application) : AndroidViewModel(application) {
         playback.setCrossfadeDurationSec(next.crossfadeDurationSec)
         viewModelScope.launch { prefs.saveUserSettings(next) }
     }
+    fun setThemeMode(mode: AppThemeMode) = updateSettings { it.copy(themeMode = mode) }
     fun setAccentTheme(t: AppAccentTheme) = updateSettings { it.copy(accentTheme = t) }
-    fun setDataSaverMode(m: DataSaverMode) = updateSettings { it.copy(dataSaverMode = m) }
     fun setVisualizerStyle(s: VisualizerStyle) = updateSettings { it.copy(visualizerStyle = s) }
     fun setVisualizerBackground(b: VisualizerBackground) = updateSettings { it.copy(visualizerBackground = b) }
 
-    // Zero-CPU-when-hidden observers
+    // Zero-CPU-when-hidden observers (synchronized subscriber counter)
     fun registerVisualizer() {
-        visSubs++
-        dsp.visualizerSubscribers.incrementAndGet()
-        if (visJob?.isActive != true) {
+        val shouldStart = synchronized(subLock) {
+            visSubs++
+            dsp.visualizerSubscribers.set(visSubs)
+            visJob?.isActive != true
+        }
+        if (shouldStart) {
             visJob = viewModelScope.launch {
-                while (isActive && visSubs > 0) {
+                while (isActive) {
+                    val active = synchronized(subLock) { visSubs > 0 }
+                    if (!active) break
                     val playing = playbackState.value.isPlaying
                     _visualizerFrame.value = analyzer.sampleFrame(playing, _settings.value.visualizerSensitivity)
-                    delay(if (playing) 18L else 70L)
+                    delay(if (playing) 22L else 85L)
                 }
             }
         }
     }
 
     fun unregisterVisualizer() {
-        visSubs = (visSubs - 1).coerceAtLeast(0)
-        if (dsp.visualizerSubscribers.decrementAndGet() <= 0) {
-            dsp.visualizerSubscribers.set(0)
+        val shouldStop = synchronized(subLock) {
+            visSubs = (visSubs - 1).coerceAtLeast(0)
+            dsp.visualizerSubscribers.set(visSubs)
+            visSubs == 0
+        }
+        if (shouldStop) {
             visJob?.cancel()
             visJob = null
             _visualizerFrame.value = VisualizerFrame.EMPTY
@@ -674,20 +463,28 @@ class SonicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun registerTelemetry() {
-        telSubs++
-        if (telJob?.isActive != true) {
+        val shouldStart = synchronized(subLock) {
+            telSubs++
+            telJob?.isActive != true
+        }
+        if (shouldStart) {
             telJob = viewModelScope.launch {
-                while (isActive && telSubs > 0) {
+                while (isActive) {
+                    val active = synchronized(subLock) { telSubs > 0 }
+                    if (!active) break
                     _dspTelemetry.value = dsp.getTelemetry()
-                    delay(if (playbackState.value.isPlaying) 45L else 150L)
+                    delay(if (playbackState.value.isPlaying) 50L else 180L)
                 }
             }
         }
     }
 
     fun unregisterTelemetry() {
-        telSubs = (telSubs - 1).coerceAtLeast(0)
-        if (telSubs == 0) {
+        val shouldStop = synchronized(subLock) {
+            telSubs = (telSubs - 1).coerceAtLeast(0)
+            telSubs == 0
+        }
+        if (shouldStop) {
             telJob?.cancel()
             telJob = null
             _dspTelemetry.value = DspTelemetry.SILENT

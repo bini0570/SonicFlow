@@ -1,6 +1,13 @@
 package com.example.model
 
+import androidx.compose.runtime.Immutable
 import kotlin.math.abs
+
+enum class AppThemeMode(val label: String) {
+    LIGHT("Light"),
+    DARK("Dark"),
+    SYSTEM("System")
+}
 
 enum class VisualizerStyle(val label: String) {
     SPECTRUM_BARS("Spectrum"),
@@ -8,35 +15,22 @@ enum class VisualizerStyle(val label: String) {
     BARS("Bars"),
     CIRCULAR_SPECTRUM("Circular"),
     MIRRORED_SPECTRUM("Mirrored"),
-    PARTICLES("Particles")
+    PARTICLES("Matrix")
 }
 
 enum class VisualizerBackground(val label: String) {
-    OBSIDIAN_GLOW("Obsidian"),
-    AURORA_NEBULA("Aurora"),
-    CRIMSON_PULSE("Crimson"),
-    PURE_OLED("Pure Black")
+    EMERALD_GLOW("Emerald"),
+    FOREST_DEPTH("Forest"),
+    OBSIDIAN_GLOW("Slate"),
+    PURE_OLED("Black")
 }
 
 enum class AppAccentTheme(val label: String) {
-    VELVET_VIOLET("Violet"),
-    CYBER_CYAN("Cyan"),
-    CRIMSON_BASS("Crimson"),
     EMERALD_PULSE("Emerald"),
-    AMBER_GOLD("Amber")
-}
-
-enum class DataSaverMode(val label: String, val description: String) {
-    AUTO("Auto", "Conserve data on slow or metered connections"),
-    ALWAYS_ON("Always On", "Minimize network requests & prefer cached data"),
-    OFF("Off", "Fetch full lyrics metadata immediately")
-}
-
-enum class NetworkQuality(val label: String) {
-    FAST("Fast"),
-    SLOW("Slow"),
-    METERED("Metered"),
-    OFFLINE("Offline")
+    FOREST_JADE("Jade"),
+    MINT_TEAL("Teal"),
+    AMBER_GOLD("Amber"),
+    COBALT_BLUE("Cobalt")
 }
 
 enum class ReverbMode(
@@ -54,12 +48,12 @@ enum class ReverbMode(
 
 enum class AudioEffectPreset(val label: String) {
     NORMAL("Normal"),
-    NIGHTCORE("Nightcore"),
-    SLOW("Slow"),
-    SUPER_SLOW("Super Slow"),
+    STUDIO("Studio"),
     BASS("Bass"),
     VOCAL("Vocal"),
-    STUDIO("Studio"),
+    SLOW("Slowed"),
+    SUPER_SLOW("Deep Slow"),
+    NIGHTCORE("Nightcore"),
     LOFI("Lo-Fi")
 }
 
@@ -82,13 +76,9 @@ val EQ_BAND_LABELS = listOf("31", "63", "125", "250", "500", "1k", "2k", "4k", "
 val EQ_BAND_FREQS_HZ = floatArrayOf(31f, 63f, 125f, 250f, 500f, 1000f, 2000f, 4000f, 8000f, 16000f)
 const val EQ_BAND_COUNT = 10
 
-/**
- * Normalizes a persisted band list (legacy 5-band or current 10-band) to 10 bands.
- */
 fun normalizeEqBands(bands: List<Float>): List<Float> {
     if (bands.size == EQ_BAND_COUNT) return bands.map { it.coerceIn(-12f, 12f) }
     if (bands.size == 5) {
-        // Linearly interpolate legacy 5-band curve into 10 smooth octave bands
         return List(EQ_BAND_COUNT) { idx ->
             val pos = idx * (4f / (EQ_BAND_COUNT - 1))
             val low = pos.toInt().coerceIn(0, 4)
@@ -100,6 +90,7 @@ fun normalizeEqBands(bands: List<Float>): List<Float> {
     return List(EQ_BAND_COUNT) { 0f }
 }
 
+@Immutable
 data class DspTelemetry(
     val peakLeftDb: Float = -60f,
     val peakRightDb: Float = -60f,
@@ -112,6 +103,7 @@ data class DspTelemetry(
     }
 }
 
+@Immutable
 data class AudioEffectsState(
     val masterEnabled: Boolean = true,
     val speed: Float = 1.00f,
@@ -158,9 +150,9 @@ data class AudioEffectsState(
     fun activeSummaryTags(): List<String> {
         if (!masterEnabled) return listOf("Bypassed")
         val tags = mutableListOf<String>()
-        if (abs(speed - 1.00f) >= 0.015f) tags += String.format("%.2fx", speed)
+        if (abs(speed - 1.00f) >= 0.015f) tags += String.format(java.util.Locale.US, "%.2fx", speed)
         if (abs(pitch - 1.00f) >= 0.015f && abs(pitch - speed) >= 0.015f) {
-            tags += String.format("Pitch %.2fx", pitch)
+            tags += String.format(java.util.Locale.US, "Pitch %.2fx", pitch)
         }
         if (eqEnabled) tags += if (eqPreset != EqPreset.FLAT) "EQ ${eqPreset.label}" else "10-Band EQ"
         if (reverbEnabled) tags += "${reverbMode.label} ${(reverbIntensity * 100).toInt()}%"
@@ -187,15 +179,17 @@ data class AudioEffectsState(
             )
 }
 
+@Immutable
 data class UserSettings(
-    val dynamicArtworkAccent: Boolean = true,
-    val accentTheme: AppAccentTheme = AppAccentTheme.VELVET_VIOLET,
+    val themeMode: AppThemeMode = AppThemeMode.LIGHT,
+    val dynamicArtworkAccent: Boolean = false,
+    val accentTheme: AppAccentTheme = AppAccentTheme.EMERALD_PULSE,
     val libraryLayoutMode: LibraryLayoutMode = LibraryLayoutMode.COMPACT_LIST,
     val visualizerStyle: VisualizerStyle = VisualizerStyle.SPECTRUM_BARS,
     val showMiniVisualizerInPlayer: Boolean = true,
     val visualizerSensitivity: Float = 1.20f,
     val visualizerHeightDp: Float = 68f,
-    val visualizerBackground: VisualizerBackground = VisualizerBackground.AURORA_NEBULA,
+    val visualizerBackground: VisualizerBackground = VisualizerBackground.EMERALD_GLOW,
     val showArtwork: Boolean = true,
     val showSongInfo: Boolean = true,
     val showVisualizerClock: Boolean = false,
@@ -204,10 +198,7 @@ data class UserSettings(
     val keepScreenOnVisualizer: Boolean = true,
     val gaplessPlayback: Boolean = true,
     val crossfadeDurationSec: Int = 0,
-    val showLyricsOfflineBadge: Boolean = true,
-    val defaultLyricsOffsetMs: Long = 0L,
     val notificationOverlayEnabled: Boolean = true,
-    val dataSaverMode: DataSaverMode = DataSaverMode.AUTO,
     val showAudioQualityBadge: Boolean = true
 )
 
