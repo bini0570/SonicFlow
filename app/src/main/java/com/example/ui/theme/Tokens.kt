@@ -27,6 +27,7 @@ val InterFont = FontFamily(Font(R.font.inter))
 @Immutable
 data class SonicPalette(
     val bg: Color,
+    val consoleBg: Color,
     val surface: Color,
     val surfaceMuted: Color,
     val surfaceElevated: Color,
@@ -43,16 +44,13 @@ data class SonicPalette(
     val positiveSoft: Color,
     val warning: Color,
     val danger: Color,
-    val heroStart: Color,
-    val heroMid: Color,
-    val heroEnd: Color,
     val isDark: Boolean,
     val scrim: Color,
     val glass: Color
 )
 
 private val BaseEmeraldDark = Color(0xFF10B981)
-private val BaseEmeraldLight = Color(0xFF0D9468)
+private val BaseEmeraldLight = Color(0xFF0B8A60)
 
 fun buildSonicPalette(
     isDark: Boolean = true,
@@ -60,71 +58,64 @@ fun buildSonicPalette(
 ): SonicPalette {
     val basePrimary = if (isDark) BaseEmeraldDark else BaseEmeraldLight
     val accent = if (overrideAccent != null) {
-        lerp(basePrimary, overrideAccent, 0.55f)
+        lerp(basePrimary, overrideAccent, 0.45f)
     } else {
         basePrimary
     }
-    val bright = lerp(accent, Color.White, if (isDark) 0.24f else 0.14f)
+    val bright = lerp(accent, Color.White, if (isDark) 0.24f else 0.12f)
     val soft = if (isDark) {
-        lerp(Color(0xFF14171C), accent, 0.20f)
+        lerp(Color(0xFF131519), accent, 0.18f)
     } else {
-        lerp(Color(0xFFF1F5F3), accent, 0.14f)
+        lerp(Color(0xFFF0F4F2), accent, 0.12f)
     }
-    val heroStart = if (isDark) lerp(Color(0xFF10181B), accent, 0.24f) else lerp(Color(0xFF0C3B2E), accent, 0.35f)
-    val heroMid = if (isDark) lerp(Color(0xFF121D1F), accent, 0.16f) else lerp(Color(0xFF0E4D3B), accent, 0.30f)
-    val heroEnd = if (isDark) Color(0xFF0D1014) else lerp(Color(0xFF093126), accent, 0.20f)
 
     return if (isDark) {
         SonicPalette(
-            bg = Color(0xFF0B0C0E),
-            surface = Color(0xFF141619),
-            surfaceMuted = Color(0xFF1C1F24),
-            surfaceElevated = Color(0xFF23272E),
-            ink = Color(0xFFF4F6FA),
-            inkSecondary = Color(0xFF9EA7B5),
-            inkMuted = Color(0xFF667080),
-            line = Color(0x14FFFFFF),
-            lineStrong = Color(0x26FFFFFF),
+            bg = Color(0xFF090A0C),
+            consoleBg = Color(0xFF060709),
+            surface = Color(0xFF121418),
+            surfaceMuted = Color(0xFF1A1D23),
+            surfaceElevated = Color(0xFF232730),
+            ink = Color(0xFFF3F5F8),
+            inkSecondary = Color(0xFF9AA3B2),
+            inkMuted = Color(0xFF606978),
+            line = Color(0x12FFFFFF),
+            lineStrong = Color(0x24FFFFFF),
             primary = accent,
             primaryBright = bright,
             primarySoft = soft,
-            onPrimary = Color(0xFF04140E),
+            onPrimary = Color(0xFF03140D),
             positive = Color(0xFF34D399),
-            positiveSoft = Color(0xFF112921),
+            positiveSoft = Color(0xFF0E261E),
             warning = Color(0xFFF59E0B),
             danger = Color(0xFFEF4444),
-            heroStart = heroStart,
-            heroMid = heroMid,
-            heroEnd = heroEnd,
             isDark = true,
-            scrim = Color(0xCC060709),
-            glass = Color(0xD8141619)
+            scrim = Color(0xCC050608),
+            glass = Color(0xE8121418)
         )
     } else {
         SonicPalette(
-            bg = Color(0xFFF6F8F7),
+            bg = Color(0xFFF6F7F9),
+            consoleBg = Color(0xFFEBEEF2),
             surface = Color(0xFFFFFFFF),
-            surfaceMuted = Color(0xFFEDF1EF),
-            surfaceElevated = Color(0xFFE3E9E7),
-            ink = Color(0xFF11151A),
-            inkSecondary = Color(0xFF535D68),
-            inkMuted = Color(0xFF7B8591),
-            line = Color(0x1211151A),
-            lineStrong = Color(0x2411151A),
+            surfaceMuted = Color(0xFFEEF1F4),
+            surfaceElevated = Color(0xFFE3E7EC),
+            ink = Color(0xFF0E1217),
+            inkSecondary = Color(0xFF4F5864),
+            inkMuted = Color(0xFF7B8592),
+            line = Color(0x100E1217),
+            lineStrong = Color(0x220E1217),
             primary = accent,
             primaryBright = bright,
             primarySoft = soft,
             onPrimary = Color.White,
             positive = Color(0xFF059669),
-            positiveSoft = Color(0xFFE6F6F0),
+            positiveSoft = Color(0xFFE5F6EF),
             warning = Color(0xFFD97706),
             danger = Color(0xFFDC2626),
-            heroStart = heroStart,
-            heroMid = heroMid,
-            heroEnd = heroEnd,
             isDark = false,
-            scrim = Color(0x8811151A),
-            glass = Color(0xEBFFFFFF)
+            scrim = Color(0x880E1217),
+            glass = Color(0xF2FFFFFF)
         )
     }
 }
@@ -142,49 +133,49 @@ val SonicTypography = Typography(
     displaySmall = TextStyle(
         fontFamily = InterFont,
         fontWeight = FontWeight.Bold,
-        fontSize = 30.sp,
-        lineHeight = 36.sp,
-        letterSpacing = (-0.8).sp
+        fontSize = 28.sp,
+        lineHeight = 34.sp,
+        letterSpacing = (-0.7).sp
     ),
     headlineMedium = TextStyle(
         fontFamily = InterFont,
         fontWeight = FontWeight.Bold,
-        fontSize = 23.sp,
-        lineHeight = 29.sp,
-        letterSpacing = (-0.5).sp
+        fontSize = 22.sp,
+        lineHeight = 28.sp,
+        letterSpacing = (-0.4).sp
     ),
     headlineSmall = TextStyle(
         fontFamily = InterFont,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 19.sp,
+        fontSize = 18.sp,
         lineHeight = 24.sp,
         letterSpacing = (-0.3).sp
     ),
     titleLarge = TextStyle(
         fontFamily = InterFont,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 17.sp,
+        fontSize = 16.sp,
         lineHeight = 22.sp,
         letterSpacing = (-0.2).sp
     ),
     titleMedium = TextStyle(
         fontFamily = InterFont,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 15.sp,
+        fontSize = 14.5.sp,
         lineHeight = 20.sp,
         letterSpacing = (-0.1).sp
     ),
     bodyLarge = TextStyle(
         fontFamily = InterFont,
         fontWeight = FontWeight.Normal,
-        fontSize = 15.sp,
-        lineHeight = 21.sp
+        fontSize = 14.5.sp,
+        lineHeight = 20.sp
     ),
     bodyMedium = TextStyle(
         fontFamily = InterFont,
         fontWeight = FontWeight.Normal,
-        fontSize = 13.sp,
-        lineHeight = 18.sp
+        fontSize = 12.5.sp,
+        lineHeight = 17.sp
     ),
     labelLarge = TextStyle(
         fontFamily = InterFont,
@@ -196,26 +187,26 @@ val SonicTypography = Typography(
     labelMedium = TextStyle(
         fontFamily = InterFont,
         fontWeight = FontWeight.Medium,
-        fontSize = 12.sp,
+        fontSize = 11.5.sp,
         lineHeight = 16.sp,
         fontFeatureSettings = "tnum"
     ),
     labelSmall = TextStyle(
         fontFamily = InterFont,
         fontWeight = FontWeight.Medium,
-        fontSize = 11.sp,
+        fontSize = 10.5.sp,
         lineHeight = 14.sp,
-        letterSpacing = 0.2.sp,
+        letterSpacing = 0.25.sp,
         fontFeatureSettings = "tnum"
     )
 )
 
 val SonicShapes = Shapes(
-    extraSmall = RoundedCornerShape(10.dp),
-    small = RoundedCornerShape(14.dp),
-    medium = RoundedCornerShape(20.dp),
-    large = RoundedCornerShape(26.dp),
-    extraLarge = RoundedCornerShape(32.dp)
+    extraSmall = RoundedCornerShape(8.dp),
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(16.dp),
+    large = RoundedCornerShape(22.dp),
+    extraLarge = RoundedCornerShape(28.dp)
 )
 
 @Composable

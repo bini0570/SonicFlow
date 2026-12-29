@@ -14,7 +14,6 @@ import com.example.model.EqPreset
 import com.example.model.FolderGroup
 import com.example.model.LibrarySortOption
 import com.example.model.MostPlayedTrack
-import com.example.model.QuickSoundPreset
 import com.example.model.UserSettings
 import com.example.model.VisualizerFrame
 import com.example.ui.deck.DeckScreen
@@ -51,8 +50,8 @@ class SonicFlowUiTest {
     )
 
     @Test
-    fun homeScreenShowsNexoraBannerAndFiveSpecSections() {
-        var clickedPreset: QuickSoundPreset? = null
+    fun homeScreenShowsNexoraBannerAndDirectEqProfileShortcuts() {
+        var clickedPreset: EqPreset? = null
         composeRule.setContent {
             SonicTheme(isDark = true) {
                 HomeScreen(
@@ -62,7 +61,6 @@ class SonicFlowUiTest {
                     playbackState = PlaybackUiState(currentTrack = sampleTrack),
                     continueListening = null,
                     effectsState = AudioEffectsState(),
-                    activePreset = QuickSoundPreset.NORMAL,
                     recentlyPlayed = listOf(sampleTrack),
                     recentlyAdded = listOf(sampleTrack),
                     mostPlayed = listOf(MostPlayedTrack(sampleTrack, 4)),
@@ -71,7 +69,7 @@ class SonicFlowUiTest {
                     onResumeContinueListening = {},
                     onTogglePlayPause = {},
                     onOpenNowPlaying = {},
-                    onSelectQuickPreset = { clickedPreset = it },
+                    onSelectEqPreset = { clickedPreset = it },
                     onPlayTrack = { _, _ -> }
                 )
             }
@@ -81,8 +79,8 @@ class SonicFlowUiTest {
         composeRule.onNodeWithText("Continue Listening").assertIsDisplayed()
         composeRule.onNodeWithText("Quick Sound Presets").assertIsDisplayed()
         composeRule.onNodeWithText("Recently Played").assertIsDisplayed()
-        composeRule.onNodeWithText("Slowed + Reverb").performClick()
-        assertEquals(QuickSoundPreset.SLOWED_REVERB, clickedPreset)
+        composeRule.onNodeWithText("Rock").performClick()
+        assertEquals(EqPreset.ROCK, clickedPreset)
     }
 
     @Test
@@ -142,9 +140,9 @@ class SonicFlowUiTest {
         }
 
         composeRule.onNodeWithText("FX Studio").assertIsDisplayed()
-        composeRule.onNodeWithText("10-Band Equalizer").assertIsDisplayed()
-        composeRule.onNodeWithText("Rock").performClick()
-        assertEquals(EqPreset.ROCK, selectedEq)
+        composeRule.onNodeWithText("Equalizer").assertIsDisplayed()
+        composeRule.onNodeWithText("Hip-Hop").performClick()
+        assertEquals(EqPreset.HIP_HOP, selectedEq)
     }
 
     @Test

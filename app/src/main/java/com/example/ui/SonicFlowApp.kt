@@ -215,7 +215,7 @@ fun SonicFlowApp(
     SonicTheme(isDark = isDarkTheme) {
         val colors = SonicColors.current
         val showMiniPlayer = playbackState.currentTrack != null && !isNowPlayingOpen
-        val bottomOverlayInset = if (showMiniPlayer) 156.dp else 80.dp
+        val bottomOverlayInset = if (showMiniPlayer) 144.dp else 76.dp
 
         Box(
             modifier = Modifier
@@ -254,7 +254,6 @@ fun SonicFlowApp(
                                 playbackState = playbackState,
                                 continueListening = continueListening,
                                 effectsState = effectsState,
-                                activePreset = viewModel.activeQuickPreset(effectsState),
                                 recentlyPlayed = recentlyPlayed,
                                 recentlyAdded = recentlyAdded,
                                 mostPlayed = mostPlayed,
@@ -263,7 +262,7 @@ fun SonicFlowApp(
                                 onResumeContinueListening = { viewModel.resumeContinueListening() },
                                 onTogglePlayPause = { viewModel.togglePlayPause() },
                                 onOpenNowPlaying = { isNowPlayingOpen = true },
-                                onSelectQuickPreset = { viewModel.applyQuickPreset(it) },
+                                onSelectEqPreset = { viewModel.applyEqPreset(it) },
                                 onPlayTrack = { track, queue -> viewModel.playTrack(track, queue) }
                             )
 
@@ -328,7 +327,7 @@ fun SonicFlowApp(
                 }
             }
 
-            // Persistent Bottom Bar + Floating Mini Player
+            // Persistent Bottom Bar + Integrated Mini Player
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -362,7 +361,7 @@ fun SonicFlowApp(
                 )
             }
 
-            // Fullscreen Now Playing Modal Sheet (opened ONLY from Mini Player / Continue Listening)
+            // Fullscreen Now Playing Modal Sheet (opened from Mini Player)
             androidx.compose.animation.AnimatedVisibility(
                 visible = isNowPlayingOpen,
                 enter = slideInVertically(
@@ -441,66 +440,58 @@ private fun MiniPlayerBar(
                 )
             }
             .tactilePress(pressedScale = 0.985f, onClick = onOpenNowPlaying),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(16.dp),
         color = colors.glass,
         border = BorderStroke(1.dp, colors.lineStrong),
-        shadowElevation = 6.dp
+        shadowElevation = 4.dp
     ) {
         Column {
             LinearProgressIndicator(
                 progress = { progress },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(2.5.dp),
+                    .height(2.dp),
                 color = colors.primaryBright,
                 trackColor = colors.surfaceMuted
             )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 ArtworkBox(
                     artworkUri = track.artworkUri,
-                    size = 44.dp,
-                    cornerRadius = 11.dp,
+                    size = 42.dp,
+                    cornerRadius = 9.dp,
                     isPlaying = playbackState.isPlaying,
                     contentDescription = track.title
                 )
                 Spacer(modifier = Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = track.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = colors.ink,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = track.artist,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.inkSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                Text(
+                    text = track.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colors.ink,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
 
                 IconButton(
                     onClick = onPrevious,
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.size(34.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.SkipPrevious,
                         contentDescription = "Previous",
                         tint = colors.ink,
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(21.dp)
                     )
                 }
 
                 Surface(
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(36.dp)
                         .tactilePress(pressedScale = 0.90f, onClick = onTogglePlayPause),
                     shape = CircleShape,
                     color = colors.primary
@@ -514,20 +505,20 @@ private fun MiniPlayerBar(
                             },
                             contentDescription = if (playbackState.isPlaying) "Pause" else "Play",
                             tint = colors.onPrimary,
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
 
                 IconButton(
                     onClick = onNext,
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.size(34.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.SkipNext,
                         contentDescription = "Next",
                         tint = colors.ink,
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(21.dp)
                     )
                 }
             }
@@ -551,7 +542,7 @@ private fun NexoraBottomNavBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(64.dp)
+                    .height(62.dp)
                     .padding(horizontal = 8.dp),
                 horizontalArrangement = Arrangement.SpaceAround,
                 verticalAlignment = Alignment.CenterVertically
@@ -564,7 +555,7 @@ private fun NexoraBottomNavBar(
                         label = "navTint"
                     )
                     val iconScale by animateFloatAsState(
-                        targetValue = if (selected) 1.08f else 1.0f,
+                        targetValue = if (selected) 1.07f else 1.0f,
                         animationSpec = spring(
                             dampingRatio = Spring.DampingRatioMediumBouncy,
                             stiffness = Spring.StiffnessMedium
@@ -574,7 +565,7 @@ private fun NexoraBottomNavBar(
                     Column(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(12.dp))
                             .clickable { onSelectTab(tab) }
                             .padding(vertical = 8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -585,7 +576,7 @@ private fun NexoraBottomNavBar(
                             contentDescription = tab.label,
                             tint = tint,
                             modifier = Modifier
-                                .size(23.dp)
+                                .size(22.dp)
                                 .graphicsLayer {
                                     scaleX = iconScale
                                     scaleY = iconScale

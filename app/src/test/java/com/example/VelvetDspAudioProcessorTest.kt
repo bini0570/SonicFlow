@@ -1,5 +1,6 @@
 package com.example
 
+import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.audio.AudioProcessor.AudioFormat
@@ -11,6 +12,8 @@ import com.example.model.AudioEffectsState
 import com.example.model.EQ_BAND_COUNT
 import com.example.model.EQ_BAND_FREQS_HZ
 import com.example.model.EqPreset
+import com.example.model.MAX_PLAYBACK_SPEED
+import com.example.model.MIN_PLAYBACK_SPEED
 import com.example.model.ReverbMode
 import com.example.model.normalizeEqBands
 import com.example.model.speedToSemitones
@@ -96,7 +99,6 @@ class VelvetDspAudioProcessorTest {
         assertTrue(outSamples.size >= 4096 * 2)
 
         val rms = drainRms(outSamples, skipStartSamples = 512)
-        // RMS of 0.5 peak sine ~ 0.353
         assertTrue("Expected RMS near 0.35, got $rms", rms in 0.30..0.40)
     }
 
@@ -109,7 +111,7 @@ class VelvetDspAudioProcessorTest {
         val flatRms = drainRms(flatOut, skipStartSamples = 2000)
 
         val boostedBands = MutableList(EQ_BAND_COUNT) { 0f }.apply {
-            this[5] = 9.0f // 1kHz band
+            this[5] = 9.0f
         }
         val eqProc = VelvetDspAudioProcessor()
         configureProcessor(eqProc)
@@ -163,11 +165,9 @@ class VelvetDspAudioProcessorTest {
                     reverbIntensity = 0.78f
                 )
             )
-            // Send a short 200ms burst followed by 600ms silence
             drainToShortSamples(proc, generateSinePcm16(520f, frames = 8820, amplitude = 0.55f))
             val silence = ByteBuffer.allocateDirect(26460 * 4).order(ByteOrder.LITTLE_ENDIAN)
             val tailSamples = drainToShortSamples(proc, silence)
-            // Measure tail energy after initial transient
             return drainRms(tailSamples, skipStartSamples = 12000)
         }
 
@@ -182,30 +182,38 @@ class VelvetDspAudioProcessorTest {
     }
 
     @Test
-    fun slowedVarispeedStretchesDurationAndLinksPitch() {
-        val processor = VelvetDspAudioProcessor()
-        val chain = VelvetAudioProcessorChain(processor)
-        configureProcessor(processor)
+    fun varispeedSupportsSlowestPointTwoAndFastestTwoPointZeroWithLinkedPitch() {
+        // Test 0.20x (slowest: ~5x longer output + deep negative pitch shift)
+        val slowProc = VelvetDspAudioProcessor()
+        val slowChain = VelvetAudioProcessorChain(slowProc)
+        val slowState = AudioEffectsState(masterEnabled = true, slowedEnabled = true, speed = MIN_PLAYBACK_SPEED)
+        assertEquals(0.20f, slowState.effectiveSpeed, 0.0001f)
+        assertEquals(0.20f, slowState.effectivePitch, 0.0001f)
+        assertTrue(speedToSemitones(0.20f) < -25f)
 
-        val state = AudioEffectsState(
-            masterEnabled = true,
-            slowedEnabled = true,
-            speed = 0.75f
-        )
-        assertEquals(0.75f, state.effectiveSpeed, 0.0001f)
-        assertEquals(0.75f, state.effectivePitch, 0.0001f)
-        assertTrue(speedToSemitones(0.75f) < -4.5f)
+        slowProc.updateEffectsState(slowState)
+        configureProcessor(slowProc)
+        slowChain.applyPlaybackParameters(PlaybackParameters(0.20f, 0.20f))
+        val inFrames = 4000
+        val slowOut = drainToShortSamples(slowProc, generateSinePcm16(440f, frames = inFrames, amplitude = 0.40f))
+        val slowOutFrames = slowOut.size / 2
+        assertTrue("0.20x output frames ($slowOutFrames) should be ~5x input ($inFrames)", slowOutFrames > 18000)
 
-        processor.updateEffectsState(state)
-        chain.applyPlaybackParameters(PlaybackParameters(0.75f, 0.75f))
+        // Test 2.00x (fastest: ~0.5x shorter output + +12 semitones pitch shift)
+        val fastProc = VelvetDspAudioProcessor()
+        val fastChain = VelvetAudioProcessorChain(fastProc)
+        val fastState = AudioEffectsState(masterEnabled = true, slowedEnabled = true, speed = MAX_PLAYBACK_SPEED)
+        assertEquals(2.00f, fastState.effectiveSpeed, 0.0001f)
+        assertEquals(2.00f, fastState.effectivePitch, 0.0001f)
+        assertEquals(12.0f, speedToSemitones(2.00f), 0.05f)
 
-        // Prime smoothing
-        val inputFrames = 12000
-        val out = drainToShortSamples(processor, generateSinePcm16(440f, frames = inputFrames, amplitude = 0.40f))
-        val outFrames = out.size / 2
-
-        // At 0.75x speed, output frame count ~ inputFrames / 0.75 (~16000)
-        assertTrue("Output frames ($outFrames) should be longer than input ($inputFrames)", outFrames > 14500)
+        fastProc.updateEffectsState(fastState)
+        configureProcessor(fastProc)
+        fastChain.applyPlaybackParameters(PlaybackParameters(2.00f, 2.00f))
+        val fastInFrames = 8000
+        val fastOut = drainToShortSamples(fastProc, generateSinePcm16(440f, frames = fastInFrames, amplitude = 0.40f))
+        val fastOutFrames = fastOut.size / 2
+        assertTrue("2.00x output frames ($fastOutFrames) should be ~half input ($fastInFrames)", fastOutFrames in 3600..4400)
     }
 
     @Test

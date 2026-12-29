@@ -75,8 +75,10 @@ class PreferencesRepository(private val context: Context) {
             .orEmpty()
         val bands = normalizeEqBands(rawBands)
 
-        val storedSpeed = (prefs[Keys.SPEED] ?: 1.00f).let { if (it.isFinite()) it.coerceIn(0.50f, 1.00f) else 1.00f }
-        val slowedOn = prefs[Keys.SLOWED_ENABLED] ?: (storedSpeed < 0.99f)
+        val storedSpeed = (prefs[Keys.SPEED] ?: 1.00f).let {
+            if (it.isFinite()) it.coerceIn(0.20f, 2.00f) else 1.00f
+        }
+        val slowedOn = prefs[Keys.SLOWED_ENABLED] ?: (kotlin.math.abs(storedSpeed - 1.00f) >= 0.015f)
 
         AudioEffectsState(
             masterEnabled = prefs[Keys.MASTER_ENABLED] ?: true,
@@ -128,7 +130,7 @@ class PreferencesRepository(private val context: Context) {
         runCatching {
             context.nexoraDataStore.edit { prefs ->
                 prefs[Keys.MASTER_ENABLED] = state.masterEnabled
-                prefs[Keys.SPEED] = if (state.speed.isFinite()) state.speed.coerceIn(0.50f, 1.00f) else 1.00f
+                prefs[Keys.SPEED] = if (state.speed.isFinite()) state.speed.coerceIn(0.20f, 2.00f) else 1.00f
                 prefs[Keys.SLOWED_ENABLED] = state.slowedEnabled
                 prefs[Keys.EQ_ENABLED] = state.eqEnabled
                 prefs[Keys.EQ_PREAMP] = if (state.eqPreampDb.isFinite()) state.eqPreampDb.coerceIn(-6f, 6f) else 0f

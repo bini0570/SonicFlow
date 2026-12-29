@@ -93,7 +93,7 @@ class LocalMusicScanner(private val context: Context) {
         } catch (_: Throwable) {
             // Guard against OEM MediaStore quirks
         }
-        tracks
+        tracks.distinctBy { it.uriString }
     }
 
     private fun parseTracksFromCursor(

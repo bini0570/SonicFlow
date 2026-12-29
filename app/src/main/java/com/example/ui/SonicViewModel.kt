@@ -3,7 +3,6 @@ package com.example.ui
 import android.app.Application
 import android.content.ContentResolver
 import android.database.ContentObserver
-import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
@@ -15,12 +14,12 @@ import com.example.model.AppThemeMode
 import com.example.model.AudioEffectsState
 import com.example.model.AudioTrack
 import com.example.model.DspTelemetry
-import com.example.model.EQ_BAND_COUNT
 import com.example.model.EqPreset
 import com.example.model.FolderGroup
 import com.example.model.LibrarySortOption
+import com.example.model.MAX_PLAYBACK_SPEED
+import com.example.model.MIN_PLAYBACK_SPEED
 import com.example.model.MostPlayedTrack
-import com.example.model.QuickSoundPreset
 import com.example.model.ReverbMode
 import com.example.model.UserSettings
 import com.example.model.VisualizerFrame
@@ -33,7 +32,6 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
@@ -226,7 +224,6 @@ class SonicViewModel(application: Application) : AndroidViewModel(application) {
                 contentObserver
             )
         } catch (_: Throwable) {
-            // Safe ignore if registration fails in restricted test contexts
         }
     }
 
@@ -268,7 +265,7 @@ class SonicViewModel(application: Application) : AndroidViewModel(application) {
                 val playing = playbackState.value.isPlaying
                 _visualizerFrame.value = visualizerAnalyzer.sampleFrame(isPlaying = playing)
                 _dspTelemetry.value = dspProcessor.getTelemetry()
-                delay(if (playing) 32L else 85L)
+                delay(if (playing) 30L else 80L)
             }
         }
     }
@@ -318,11 +315,6 @@ class SonicViewModel(application: Application) : AndroidViewModel(application) {
         playbackController.playTracks(finalQueue, index)
     }
 
-    fun playTrackAt(queue: List<AudioTrack>, index: Int) {
-        if (queue.isEmpty()) return
-        playbackController.playTracks(queue, index.coerceIn(0, queue.lastIndex))
-    }
-
     fun resumeContinueListening() {
         val saved = continueListening.value ?: return
         if (saved.trackUri.isBlank()) return
@@ -367,73 +359,7 @@ class SonicViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearPlaybackError() = playbackController.clearError()
 
-    // --- FX Studio & Quick Sound Presets ---
-
-    fun applyQuickPreset(preset: QuickSoundPreset) {
-        val next = when (preset) {
-            QuickSoundPreset.NORMAL -> AudioEffectsState(
-                masterEnabled = true,
-                speed = 1.00f,
-                slowedEnabled = false,
-                eqEnabled = false,
-                eqPreampDb = 0f,
-                eqBandsDb = List(EQ_BAND_COUNT) { 0f },
-                eqPreset = EqPreset.CUSTOM,
-                reverbEnabled = false,
-                reverbMode = ReverbMode.ROOM,
-                reverbIntensity = 0.45f,
-                bassBoostEnabled = false,
-                bassIntensity = 0.50f
-            )
-            QuickSoundPreset.SLOWED_REVERB -> uiEffectsState.value.copy(
-                masterEnabled = true,
-                slowedEnabled = true,
-                speed = 0.84f,
-                bassBoostEnabled = true,
-                bassIntensity = 0.38f,
-                reverbEnabled = true,
-                reverbMode = ReverbMode.HALL,
-                reverbIntensity = 0.56f
-            )
-            QuickSoundPreset.DEEP_SPACE -> uiEffectsState.value.copy(
-                masterEnabled = true,
-                slowedEnabled = true,
-                speed = 0.78f,
-                reverbEnabled = true,
-                reverbMode = ReverbMode.DEEP_SPACE,
-                reverbIntensity = 0.72f,
-                bassBoostEnabled = true,
-                bassIntensity = 0.46f
-            )
-            QuickSoundPreset.BASS_BOOST -> uiEffectsState.value.copy(
-                masterEnabled = true,
-                slowedEnabled = false,
-                speed = 1.00f,
-                bassBoostEnabled = true,
-                bassIntensity = 0.80f,
-                eqEnabled = true,
-                eqPreset = EqPreset.HIP_HOP,
-                eqBandsDb = EqPreset.HIP_HOP.bandsDb,
-                eqPreampDb = EqPreset.HIP_HOP.preampDb,
-                reverbEnabled = false
-            )
-            QuickSoundPreset.ROCK -> applyBuiltInEqToState(EqPreset.ROCK)
-            QuickSoundPreset.HIP_HOP -> applyBuiltInEqToState(EqPreset.HIP_HOP)
-            QuickSoundPreset.ELECTRONIC -> applyBuiltInEqToState(EqPreset.ELECTRONIC)
-            QuickSoundPreset.ACOUSTIC -> applyBuiltInEqToState(EqPreset.ACOUSTIC)
-        }
-        commitEffects(next, immediateSave = true)
-    }
-
-    private fun applyBuiltInEqToState(preset: EqPreset): AudioEffectsState {
-        return uiEffectsState.value.copy(
-            masterEnabled = true,
-            eqEnabled = true,
-            eqPreset = preset,
-            eqBandsDb = preset.bandsDb,
-            eqPreampDb = preset.preampDb
-        )
-    }
+    // --- Unified FX Studio Controls ---
 
     fun setMasterEnabled(enabled: Boolean) {
         commitEffects(uiEffectsState.value.copy(masterEnabled = enabled), immediateSave = true)
@@ -447,11 +373,13 @@ class SonicViewModel(application: Application) : AndroidViewModel(application) {
         val current = uiEffectsState.value
         val next = if (preset == EqPreset.CUSTOM) {
             current.copy(
+                masterEnabled = true,
                 eqEnabled = true,
                 eqPreset = EqPreset.CUSTOM
             )
         } else {
             current.copy(
+                masterEnabled = true,
                 eqEnabled = true,
                 eqPreset = preset,
                 eqBandsDb = preset.bandsDb,
@@ -530,21 +458,25 @@ class SonicViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setSlowedEnabled(enabled: Boolean) {
         val current = uiEffectsState.value
-        val nextSpeed = if (enabled && abs(current.speed - 1.00f) < 0.01f) 0.85f else current.speed
+        val nextSpeed = if (enabled && abs(current.speed - 1.00f) < 0.015f) {
+            0.85f
+        } else {
+            current.speed.coerceIn(MIN_PLAYBACK_SPEED, MAX_PLAYBACK_SPEED)
+        }
         commitEffects(
             current.copy(
                 slowedEnabled = enabled,
-                speed = if (enabled) nextSpeed.coerceIn(0.50f, 1.00f) else 1.00f
+                speed = if (enabled) nextSpeed else 1.00f
             ),
             immediateSave = true
         )
     }
 
     fun setSlowedSpeed(speed: Float) {
-        val clamped = speed.coerceIn(0.50f, 1.00f)
+        val clamped = speed.coerceIn(MIN_PLAYBACK_SPEED, MAX_PLAYBACK_SPEED)
         commitEffects(
             uiEffectsState.value.copy(
-                slowedEnabled = clamped < 0.99f,
+                slowedEnabled = abs(clamped - 1.00f) >= 0.015f,
                 speed = clamped
             ),
             immediateSave = false
@@ -581,26 +513,6 @@ class SonicViewModel(application: Application) : AndroidViewModel(application) {
             preferencesRepository.saveUserSettings(
                 settings.value.copy(notificationOverlayEnabled = enabled)
             )
-        }
-    }
-
-    fun activeQuickPreset(effects: AudioEffectsState): QuickSoundPreset? {
-        return when {
-            effects.isDefaultFlat && effects.masterEnabled -> QuickSoundPreset.NORMAL
-            effects.masterEnabled && effects.slowedEnabled && effects.reverbEnabled &&
-                effects.reverbMode == ReverbMode.DEEP_SPACE -> QuickSoundPreset.DEEP_SPACE
-            effects.masterEnabled && effects.slowedEnabled && effects.reverbEnabled ->
-                QuickSoundPreset.SLOWED_REVERB
-            effects.masterEnabled && effects.bassBoostEnabled && !effects.slowedEnabled &&
-                !effects.reverbEnabled -> QuickSoundPreset.BASS_BOOST
-            effects.masterEnabled && effects.eqEnabled && !effects.slowedEnabled -> when (effects.eqPreset) {
-                EqPreset.ROCK -> QuickSoundPreset.ROCK
-                EqPreset.HIP_HOP -> QuickSoundPreset.HIP_HOP
-                EqPreset.ELECTRONIC -> QuickSoundPreset.ELECTRONIC
-                EqPreset.ACOUSTIC -> QuickSoundPreset.ACOUSTIC
-                else -> null
-            }
-            else -> null
         }
     }
 

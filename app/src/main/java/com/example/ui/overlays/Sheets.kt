@@ -58,7 +58,7 @@ fun SettingsScreen(
             top = 14.dp,
             bottom = bottomContentPadding + 24.dp
         ),
-        verticalArrangement = Arrangement.spacedBy(20.dp)
+        verticalArrangement = Arrangement.spacedBy(22.dp)
     ) {
         item(key = "settings_header") {
             Text(
@@ -68,19 +68,25 @@ fun SettingsScreen(
             )
         }
 
-        // 1. Theme (Dark, Light, System — Dark default)
+        // 1. Theme (Dark default, Light, System)
         item(key = "settings_theme") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SectionHeader(title = "Theme")
-                CleanCard(contentPadding = PaddingValues(14.dp)) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = colors.surface,
+                    border = BorderStroke(1.dp, colors.line)
+                ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         AppThemeMode.entries.forEach { mode ->
                             val selected = settings.themeMode == mode
                             val bg by animateColorAsState(
-                                targetValue = if (selected) colors.primary else colors.surfaceMuted,
+                                targetValue = if (selected) colors.primary else colors.surface,
                                 animationSpec = tween(200),
                                 label = "themeBg"
                             )
@@ -93,24 +99,20 @@ fun SettingsScreen(
                                 modifier = Modifier
                                     .weight(1f)
                                     .tactilePress(onClick = { onSelectThemeMode(mode) }),
-                                shape = RoundedCornerShape(14.dp),
-                                color = bg,
-                                border = BorderStroke(
-                                    width = 1.dp,
-                                    color = if (selected) colors.primaryBright.copy(alpha = 0.5f) else colors.line
-                                )
+                                shape = RoundedCornerShape(10.dp),
+                                color = bg
                             ) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(vertical = 12.dp),
+                                        .padding(vertical = 10.dp),
                                     horizontalArrangement = Arrangement.Center,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
                                         text = mode.label,
                                         style = MaterialTheme.typography.labelLarge.copy(
-                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                                         ),
                                         color = fg
                                     )
@@ -126,24 +128,17 @@ fun SettingsScreen(
         item(key = "settings_notifications") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SectionHeader(title = "Notifications")
-                CleanCard(contentPadding = PaddingValues(16.dp)) {
+                CleanCard(cornerRadius = 16.dp, contentPadding = PaddingValues(16.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Playback Controls Notification",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = colors.ink
-                            )
-                            Spacer(modifier = Modifier.height(3.dp))
-                            Text(
-                                text = "Show active media controls on the lock screen and notification shade.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = colors.inkSecondary
-                            )
-                        }
+                        Text(
+                            text = "Playback Controls Notification",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = colors.ink,
+                            modifier = Modifier.weight(1f)
+                        )
                         Spacer(modifier = Modifier.width(12.dp))
                         CleanSwitch(
                             checked = settings.notificationOverlayEnabled,
@@ -152,22 +147,22 @@ fun SettingsScreen(
                     }
 
                     if (settings.notificationOverlayEnabled && !hasNotificationPermission) {
-                        Spacer(modifier = Modifier.height(14.dp))
+                        Spacer(modifier = Modifier.height(12.dp))
                         HorizontalDivider(color = colors.line)
-                        Spacer(modifier = Modifier.height(14.dp))
+                        Spacer(modifier = Modifier.height(12.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Notification permission is off on this device.",
+                                text = "Notification permission required",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = colors.inkSecondary,
                                 modifier = Modifier.weight(1f)
                             )
                             Spacer(modifier = Modifier.width(10.dp))
                             PrimaryPillButton(
-                                text = "Enable",
+                                text = "Allow",
                                 onClick = onRequestNotificationPermission
                             )
                         }
@@ -180,7 +175,7 @@ fun SettingsScreen(
         item(key = "settings_about") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SectionHeader(title = "About")
-                CleanCard(contentPadding = PaddingValues(16.dp)) {
+                CleanCard(cornerRadius = 16.dp, contentPadding = PaddingValues(16.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,

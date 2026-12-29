@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -29,6 +30,7 @@ import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -97,7 +99,7 @@ fun IndexScreen(
             top = 14.dp,
             bottom = bottomContentPadding + 24.dp
         ),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item(key = "library_header") {
             Row(
@@ -116,7 +118,7 @@ fun IndexScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
+                            modifier = Modifier.size(15.dp),
                             strokeWidth = 2.dp,
                             color = colors.primaryBright
                         )
@@ -138,55 +140,53 @@ fun IndexScreen(
             )
         }
 
-        // All Songs / Folders selector
-        item(key = "library_tabs") {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                LibraryTab.entries.forEach { tab ->
-                    FilterChipPill(
-                        label = tab.label,
-                        selected = activeTab == tab,
-                        onClick = {
-                            activeTab = tab
-                            if (tab == LibraryTab.ALL_SONGS) {
-                                selectedFolderPath = null
+        // All Songs / Folders selector + Sort row
+        item(key = "library_controls") {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LibraryTab.entries.forEach { tab ->
+                        FilterChipPill(
+                            label = tab.label,
+                            selected = activeTab == tab,
+                            onClick = {
+                                activeTab = tab
+                                if (tab == LibraryTab.ALL_SONGS) {
+                                    selectedFolderPath = null
+                                }
                             }
-                        }
-                    )
+                        )
+                    }
                 }
-            }
-        }
 
-        // Sort Row: Name | Artist | Recently Added
-        item(key = "library_sort") {
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                item(key = "sort_label") {
-                    Text(
-                        text = "Sort",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = colors.inkMuted,
-                        modifier = Modifier.padding(end = 2.dp)
-                    )
-                }
-                items(LibrarySortOption.entries, key = { it.name }) { option ->
-                    val selected = sortOption == option
-                    Surface(
-                        modifier = Modifier.tactilePress(onClick = { onSortOptionChange(option) }),
-                        shape = CircleShape,
-                        color = if (selected) colors.primarySoft else colors.surface,
-                        border = BorderStroke(
-                            width = 1.dp,
-                            color = if (selected) colors.primary else colors.line
-                        )
-                    ) {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    item(key = "sort_label") {
                         Text(
-                            text = option.label,
+                            text = "Sort",
                             style = MaterialTheme.typography.labelMedium,
-                            color = if (selected) colors.primaryBright else colors.inkSecondary,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                            color = colors.inkMuted
                         )
+                    }
+                    items(LibrarySortOption.entries, key = { it.name }) { option ->
+                        val selected = sortOption == option
+                        Surface(
+                            modifier = Modifier.tactilePress(onClick = { onSortOptionChange(option) }),
+                            shape = CircleShape,
+                            color = if (selected) colors.primarySoft else colors.surface,
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (selected) colors.primary.copy(alpha = 0.7f) else colors.line
+                            )
+                        ) {
+                            Text(
+                                text = option.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (selected) colors.primaryBright else colors.inkSecondary,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -213,19 +213,24 @@ fun IndexScreen(
                             icon = Icons.Rounded.LibraryMusic,
                             title = if (searchQuery.isBlank()) "No Songs Found" else "No Matches",
                             subtitle = if (searchQuery.isBlank()) {
-                                "Add audio files to your phone storage and Nexora will pick them up automatically."
+                                "Add audio files to your device and Nexora will pick them up automatically."
                             } else {
-                                "Try a different title, artist, or folder keyword."
+                                "Try a different title, artist, or folder name."
                             }
                         )
                     }
                 } else {
-                    items(tracks, key = { "song_${it.id}_${it.uriString}" }) { track ->
+                    itemsIndexed(
+                        items = tracks,
+                        key = { _, it -> "song_${it.id}_${it.uriString}" },
+                        contentType = { _, _ -> "track_row" }
+                    ) { index, track ->
                         val isCurrent = playbackState.currentTrack?.uriString == track.uriString
                         CleanTrackRow(
                             track = track,
                             isCurrent = isCurrent,
                             isPlaying = isCurrent && playbackState.isPlaying,
+                            showDivider = index < tracks.lastIndex,
                             onClick = { onPlayTrack(track, tracks) }
                         )
                     }
@@ -239,13 +244,18 @@ fun IndexScreen(
                             EmptyStateCard(
                                 icon = Icons.Rounded.Folder,
                                 title = "No Folders Found",
-                                subtitle = "No audio folders matched your library filter."
+                                subtitle = "No audio folders matched your search."
                             )
                         }
                     } else {
-                        items(folders, key = { "folder_${it.path}_${it.name}" }) { folder ->
-                            FolderRowCard(
+                        itemsIndexed(
+                            items = folders,
+                            key = { _, it -> "folder_${it.path}_${it.name}" },
+                            contentType = { _, _ -> "folder_row" }
+                        ) { index, folder ->
+                            FolderRowItem(
                                 folder = folder,
+                                showDivider = index < folders.lastIndex,
                                 onClick = { selectedFolderPath = folder.path }
                             )
                         }
@@ -256,7 +266,7 @@ fun IndexScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .tactilePress(onClick = { selectedFolderPath = null }),
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(14.dp),
                             color = colors.surfaceMuted,
                             border = BorderStroke(1.dp, colors.line)
                         ) {
@@ -291,15 +301,17 @@ fun IndexScreen(
                         }
                     }
 
-                    items(
+                    itemsIndexed(
                         items = selectedFolder.tracks,
-                        key = { "ftrack_${selectedFolder.path}_${it.id}" }
-                    ) { track ->
+                        key = { _, it -> "ftrack_${selectedFolder.path}_${it.id}" },
+                        contentType = { _, _ -> "track_row" }
+                    ) { index, track ->
                         val isCurrent = playbackState.currentTrack?.uriString == track.uriString
                         CleanTrackRow(
                             track = track,
                             isCurrent = isCurrent,
                             isPlaying = isCurrent && playbackState.isPlaying,
+                            showDivider = index < selectedFolder.tracks.lastIndex,
                             onClick = { onPlayTrack(track, selectedFolder.tracks) }
                         )
                     }
@@ -317,22 +329,22 @@ private fun InlineSearchField(
     val colors = SonicColors.current
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(14.dp),
         color = colors.surface,
         border = BorderStroke(1.dp, colors.line)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(48.dp)
-                .padding(horizontal = 14.dp),
+                .height(44.dp)
+                .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
                 imageVector = Icons.Rounded.Search,
                 contentDescription = null,
                 tint = colors.inkMuted,
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.size(19.dp)
             )
             Spacer(modifier = Modifier.width(10.dp))
             Box(
@@ -341,7 +353,7 @@ private fun InlineSearchField(
             ) {
                 if (query.isEmpty()) {
                     Text(
-                        text = "Search songs or folders...",
+                        text = "Search library",
                         style = MaterialTheme.typography.bodyLarge,
                         color = colors.inkMuted
                     )
@@ -364,7 +376,7 @@ private fun InlineSearchField(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = "Clear Search",
                         tint = colors.inkSecondary,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(17.dp)
                     )
                 }
             }
@@ -373,36 +385,34 @@ private fun InlineSearchField(
 }
 
 @Composable
-private fun FolderRowCard(
+private fun FolderRowItem(
     folder: FolderGroup,
+    showDivider: Boolean,
     onClick: () -> Unit
 ) {
     val colors = SonicColors.current
-    Surface(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .tactilePress(onClick = onClick),
-        shape = RoundedCornerShape(18.dp),
-        color = colors.surface,
-        border = BorderStroke(1.dp, colors.line)
+            .tactilePress(pressedScale = 0.985f, onClick = onClick)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(horizontal = 8.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
                     .size(46.dp)
-                    .background(colors.primarySoft, RoundedCornerShape(13.dp)),
+                    .background(colors.primarySoft, RoundedCornerShape(10.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Folder,
                     contentDescription = null,
                     tint = colors.primaryBright,
-                    modifier = Modifier.size(24.dp)
+                    modifier = Modifier.size(22.dp)
                 )
             }
             Spacer(modifier = Modifier.width(12.dp))
@@ -426,6 +436,13 @@ private fun FolderRowCard(
                 contentDescription = null,
                 tint = colors.inkMuted,
                 modifier = Modifier.size(20.dp)
+            )
+        }
+        if (showDivider) {
+            HorizontalDivider(
+                color = colors.line,
+                thickness = 0.5.dp,
+                modifier = Modifier.padding(start = 66.dp, end = 8.dp)
             )
         }
     }

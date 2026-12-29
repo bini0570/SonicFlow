@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -64,6 +65,8 @@ import com.example.model.AudioEffectsState
 import com.example.model.DspTelemetry
 import com.example.model.EQ_BAND_LABELS
 import com.example.model.EqPreset
+import com.example.model.MAX_PLAYBACK_SPEED
+import com.example.model.MIN_PLAYBACK_SPEED
 import com.example.model.ReverbMode
 import com.example.model.VisualizerFrame
 import com.example.model.normalizeEqBands
@@ -71,9 +74,8 @@ import com.example.model.speedToSemitones
 import com.example.ui.ArtworkBox
 import com.example.ui.CleanCard
 import com.example.ui.CleanSwitch
-import com.example.ui.EmeraldSlider
 import com.example.ui.FilterChipPill
-import com.example.ui.HeroGradientCard
+import com.example.ui.VelvetSlider
 import com.example.ui.tactilePress
 import com.example.ui.theme.SonicColors
 import java.util.Locale
@@ -102,7 +104,7 @@ fun MixerScreen(
     onSlowedSpeedChange: (Float) -> Unit
 ) {
     val colors = SonicColors.current
-    val masterAlpha = if (effectsState.masterEnabled) 1f else 0.56f
+    val masterAlpha = if (effectsState.masterEnabled) 1f else 0.52f
 
     DisposableEffect(Unit) {
         onSetVisualizerActive(true)
@@ -121,75 +123,79 @@ fun MixerScreen(
             top = 14.dp,
             bottom = bottomContentPadding + 24.dp
         ),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 1. Main Controls: Master FX ON/OFF + Now Playing Track Bar + Waveform + Embedded Spectrum
-        item(key = "fx_main_controls") {
-            HeroGradientCard(contentPadding = PaddingValues(16.dp)) {
+        // Console Header + Master FX Switch
+        item(key = "fx_header") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text(
-                            text = "FX Studio",
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = Color.White
-                        )
-                        if (dspTelemetry.isClippingGuardActive) {
-                            Surface(
-                                shape = CircleShape,
-                                color = colors.warning.copy(alpha = 0.22f),
-                                border = BorderStroke(1.dp, colors.warning.copy(alpha = 0.55f))
-                            ) {
-                                Text(
-                                    text = "LIMITER",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = colors.warning,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                )
-                            }
+                    Text(
+                        text = "FX Studio",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = colors.ink
+                    )
+                    if (dspTelemetry.isClippingGuardActive) {
+                        Surface(
+                            shape = CircleShape,
+                            color = colors.warning.copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, colors.warning.copy(alpha = 0.55f))
+                        ) {
+                            Text(
+                                text = "LIMITER",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.warning,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
                         }
                     }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = if (effectsState.masterEnabled) "Master ON" else "Bypassed",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (effectsState.masterEnabled) colors.primaryBright else Color.White.copy(alpha = 0.6f)
-                        )
-                        CleanSwitch(
-                            checked = effectsState.masterEnabled,
-                            onCheckedChange = onMasterEnabledChange
-                        )
-                    }
                 }
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                // Now Playing Track Bar inside FX Studio
-                val track = playbackState.currentTrack
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = Color.White.copy(alpha = 0.08f),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    Text(
+                        text = if (effectsState.masterEnabled) "Master ON" else "Bypassed",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (effectsState.masterEnabled) colors.primaryBright else colors.inkMuted
+                    )
+                    CleanSwitch(
+                        checked = effectsState.masterEnabled,
+                        onCheckedChange = onMasterEnabledChange
+                    )
+                }
+            }
+        }
+
+        // Recessed Instrument Monitor Bay: Now Playing Bar + Waveform + Compact Spectrum
+        item(key = "fx_monitor_bay") {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(18.dp),
+                color = colors.consoleBg,
+                border = BorderStroke(1.dp, colors.lineStrong)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    val track = playbackState.currentTrack
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         ArtworkBox(
                             artworkUri = track?.artworkUri,
-                            size = 42.dp,
-                            cornerRadius = 11.dp,
+                            size = 40.dp,
+                            cornerRadius = 9.dp,
                             isPlaying = playbackState.isPlaying,
                             contentDescription = track?.title
                         )
@@ -198,14 +204,14 @@ fun MixerScreen(
                             Text(
                                 text = track?.title ?: "No Track Playing",
                                 style = MaterialTheme.typography.titleMedium,
-                                color = Color.White,
+                                color = colors.ink,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = track?.artist ?: "Play a song to monitor live DSP",
+                                text = track?.artist ?: "Start playback to monitor DSP",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = Color.White.copy(alpha = 0.68f),
+                                color = colors.inkSecondary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -214,10 +220,10 @@ fun MixerScreen(
                             Spacer(modifier = Modifier.width(8.dp))
                             Surface(
                                 modifier = Modifier
-                                    .size(38.dp)
+                                    .size(36.dp)
                                     .tactilePress(pressedScale = 0.90f, onClick = onTogglePlayPause),
                                 shape = CircleShape,
-                                color = colors.primaryBright
+                                color = colors.primary
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
@@ -227,73 +233,72 @@ fun MixerScreen(
                                             Icons.Rounded.PlayArrow
                                         },
                                         contentDescription = if (playbackState.isPlaying) "Pause" else "Play",
-                                        tint = Color(0xFF04140E),
-                                        modifier = Modifier.size(20.dp)
+                                        tint = colors.onPrimary,
+                                        modifier = Modifier.size(19.dp)
                                     )
                                 }
                             }
                         }
                     }
+
+                    HorizontalDivider(color = colors.line)
+
+                    FxWaveformView(
+                        waveform = visualizerFrame.waveform,
+                        accent = colors.primaryBright,
+                        gridColor = colors.line,
+                        isActive = playbackState.isPlaying,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
+                    )
+
+                    FxSpectrumAnalyzerView(
+                        spectrum = visualizerFrame.spectrum,
+                        peakHold = visualizerFrame.peakHold,
+                        accent = colors.primaryBright,
+                        gridColor = colors.line,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(58.dp)
+                    )
                 }
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                // Real-Time Waveform
-                Text(
-                    text = "Real-Time Waveform",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White.copy(alpha = 0.64f)
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                FxWaveformView(
-                    waveform = visualizerFrame.waveform,
-                    accent = colors.primaryBright,
-                    isActive = playbackState.isPlaying,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                )
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                // Embedded Audio Spectrum Analyzer (No fullscreen, stays compact inside FX Studio)
-                Text(
-                    text = "Audio Spectrum Analyzer",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White.copy(alpha = 0.64f)
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                FxSpectrumAnalyzerView(
-                    spectrum = visualizerFrame.spectrum,
-                    peakHold = visualizerFrame.peakHold,
-                    accent = colors.primaryBright,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(64.dp)
-                )
             }
         }
 
-        // 2. Equalizer (8 profiles, 10 bands 32Hz..16kHz, Preamp)
+        // 10-Band Equalizer Console
         item(key = "fx_equalizer") {
             val bands = remember(effectsState.eqBandsDb) { normalizeEqBands(effectsState.eqBandsDb) }
-            CleanCard(modifier = Modifier.alpha(masterAlpha)) {
+            CleanCard(
+                modifier = Modifier.alpha(masterAlpha),
+                cornerRadius = 18.dp,
+                contentPadding = PaddingValues(14.dp)
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         Text(
-                            text = "10-Band Equalizer",
+                            text = "Equalizer",
                             style = MaterialTheme.typography.titleLarge,
                             color = colors.ink
                         )
-                        Text(
-                            text = effectsState.eqPreset.label,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = colors.primaryBright
-                        )
+                        Surface(
+                            shape = CircleShape,
+                            color = colors.primarySoft
+                        ) {
+                            Text(
+                                text = effectsState.eqPreset.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.primaryBright,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                            )
+                        }
                     }
                     CleanSwitch(
                         checked = effectsState.eqEnabled,
@@ -301,10 +306,10 @@ fun MixerScreen(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(10.dp))
 
                 LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     items(EqPreset.entries, key = { it.name }) { preset ->
                         FilterChipPill(
@@ -315,7 +320,7 @@ fun MixerScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(14.dp))
 
                 TenBandEqualizerBank(
                     bandsDb = bands,
@@ -323,7 +328,9 @@ fun MixerScreen(
                     onBandChange = onEqBandChange
                 )
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(12.dp))
+                HorizontalDivider(color = colors.line)
+                Spacer(modifier = Modifier.height(10.dp))
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -341,33 +348,44 @@ fun MixerScreen(
                         color = colors.primaryBright
                     )
                 }
-                EmeraldSlider(
+                VelvetSlider(
                     value = effectsState.eqPreampDb,
                     onValueChange = onEqPreampChange,
                     valueRange = -6f..6f,
+                    detentValue = 0f,
                     enabled = effectsState.masterEnabled
                 )
             }
         }
 
-        // 3. Bass Boost (1 intensity slider)
-        item(key = "fx_bass_boost") {
-            CleanCard(modifier = Modifier.alpha(masterAlpha)) {
+        // Unified Studio Modules Rack: Bass Boost | Reverb | Slowed (0.2x - 2.0x)
+        item(key = "fx_dsp_rack") {
+            val activeSpeed = effectsState.effectiveSpeed
+            val semitones = speedToSemitones(activeSpeed)
+            CleanCard(
+                modifier = Modifier.alpha(masterAlpha),
+                cornerRadius = 18.dp,
+                contentPadding = PaddingValues(14.dp)
+            ) {
+                // Bass Boost Module
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         Text(
                             text = "Bass Boost",
                             style = MaterialTheme.typography.titleLarge,
                             color = colors.ink
                         )
                         Text(
-                            text = "${(effectsState.bassIntensity * 100).toInt()}% low-end gain",
+                            text = "${(effectsState.bassIntensity * 100).toInt()}%",
                             style = MaterialTheme.typography.labelMedium,
-                            color = colors.primaryBright
+                            color = if (effectsState.bassBoostEnabled) colors.primaryBright else colors.inkMuted
                         )
                     }
                     CleanSwitch(
@@ -375,25 +393,28 @@ fun MixerScreen(
                         onCheckedChange = onBassEnabledChange
                     )
                 }
-                Spacer(modifier = Modifier.height(8.dp))
-                EmeraldSlider(
+                Spacer(modifier = Modifier.height(4.dp))
+                VelvetSlider(
                     value = effectsState.bassIntensity,
                     onValueChange = onBassIntensityChange,
                     valueRange = 0f..1f,
                     enabled = effectsState.masterEnabled
                 )
-            }
-        }
 
-        // 4. Reverb (4 styles: Room, Hall, Ambient, Deep Space + 1 intensity slider)
-        item(key = "fx_reverb") {
-            CleanCard(modifier = Modifier.alpha(masterAlpha)) {
+                Spacer(modifier = Modifier.height(10.dp))
+                HorizontalDivider(color = colors.line)
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // Reverb Module
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         Text(
                             text = "Reverb",
                             style = MaterialTheme.typography.titleLarge,
@@ -402,7 +423,7 @@ fun MixerScreen(
                         Text(
                             text = "${effectsState.reverbMode.label} • ${(effectsState.reverbIntensity * 100).toInt()}%",
                             style = MaterialTheme.typography.labelMedium,
-                            color = colors.primaryBright
+                            color = if (effectsState.reverbEnabled) colors.primaryBright else colors.inkMuted
                         )
                     }
                     CleanSwitch(
@@ -410,12 +431,10 @@ fun MixerScreen(
                         onCheckedChange = onReverbEnabledChange
                     )
                 }
-
-                Spacer(modifier = Modifier.height(12.dp))
-
+                Spacer(modifier = Modifier.height(10.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     ReverbMode.entries.forEach { mode ->
                         val selected = effectsState.reverbMode == mode
@@ -423,15 +442,12 @@ fun MixerScreen(
                             modifier = Modifier
                                 .weight(1f)
                                 .tactilePress(onClick = { onReverbModeSelect(mode) }),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(10.dp),
                             color = if (selected) colors.primary else colors.surfaceMuted,
-                            border = BorderStroke(
-                                width = 1.dp,
-                                color = if (selected) colors.primaryBright.copy(alpha = 0.5f) else colors.line
-                            )
+                            border = if (selected) null else BorderStroke(1.dp, colors.line)
                         ) {
                             Box(
-                                modifier = Modifier.padding(vertical = 9.dp, horizontal = 4.dp),
+                                modifier = Modifier.padding(vertical = 8.dp, horizontal = 3.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
@@ -448,42 +464,42 @@ fun MixerScreen(
                         }
                     }
                 }
-
-                Spacer(modifier = Modifier.height(8.dp))
-                EmeraldSlider(
+                Spacer(modifier = Modifier.height(6.dp))
+                VelvetSlider(
                     value = effectsState.reverbIntensity,
                     onValueChange = onReverbIntensityChange,
                     valueRange = 0f..1f,
                     enabled = effectsState.masterEnabled
                 )
-            }
-        }
 
-        // 5. Slowed (1 speed slider 0.50x-1.00x, pitch automatically lowers)
-        item(key = "fx_slowed") {
-            val spd = effectsState.speed.coerceIn(0.50f, 1.00f)
-            val semitones = speedToSemitones(spd)
-            CleanCard(modifier = Modifier.alpha(masterAlpha)) {
+                Spacer(modifier = Modifier.height(10.dp))
+                HorizontalDivider(color = colors.line)
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // Slowed Module (0.2x - 2.0x with automatic pitch lock)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         Text(
                             text = "Slowed",
                             style = MaterialTheme.typography.titleLarge,
                             color = colors.ink
                         )
-                        val pitchLabel = if (abs(semitones) < 0.05f) {
-                            "Normal pitch"
+                        val pitchInfo = if (abs(semitones) < 0.05f) {
+                            "1.00x"
                         } else {
-                            String.format(Locale.US, "%+.1f st linked", semitones)
+                            String.format(Locale.US, "%.2fx • %+.1f st", activeSpeed, semitones)
                         }
                         Text(
-                            text = String.format(Locale.US, "%.2fx • %s", spd, pitchLabel),
+                            text = pitchInfo,
                             style = MaterialTheme.typography.labelMedium,
-                            color = colors.primaryBright
+                            color = if (effectsState.slowedEnabled) colors.primaryBright else colors.inkMuted
                         )
                     }
                     CleanSwitch(
@@ -491,33 +507,21 @@ fun MixerScreen(
                         onCheckedChange = onSlowedEnabledChange
                     )
                 }
-
-                Spacer(modifier = Modifier.height(8.dp))
-                EmeraldSlider(
-                    value = spd,
+                Spacer(modifier = Modifier.height(4.dp))
+                VelvetSlider(
+                    value = activeSpeed,
                     onValueChange = onSlowedSpeedChange,
-                    valueRange = 0.50f..1.00f,
+                    valueRange = MIN_PLAYBACK_SPEED..MAX_PLAYBACK_SPEED,
+                    detentValue = 1.00f,
                     enabled = effectsState.masterEnabled
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(
-                        text = "0.50x",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.inkMuted
-                    )
-                    Text(
-                        text = "0.75x",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.inkMuted
-                    )
-                    Text(
-                        text = "1.00x",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.inkMuted
-                    )
+                    Text("0.2x", style = MaterialTheme.typography.labelSmall, color = colors.inkMuted)
+                    Text("1.0x", style = MaterialTheme.typography.labelSmall, color = colors.inkMuted)
+                    Text("2.0x", style = MaterialTheme.typography.labelSmall, color = colors.inkMuted)
                 }
             }
         }
@@ -528,35 +532,35 @@ fun MixerScreen(
 private fun FxWaveformView(
     waveform: FloatArray,
     accent: Color,
+    gridColor: Color,
     isActive: Boolean,
     modifier: Modifier = Modifier
 ) {
     Canvas(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(Color.Black.copy(alpha = 0.28f))
-            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
-            .padding(horizontal = 8.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color.Black.copy(alpha = 0.22f))
+            .padding(horizontal = 6.dp, vertical = 5.dp)
     ) {
         val midY = size.height / 2f
         drawLine(
-            color = Color.White.copy(alpha = 0.12f),
+            color = gridColor,
             start = Offset(0f, midY),
             end = Offset(size.width, midY),
             strokeWidth = 1.dp.toPx()
         )
-        if (waveform.isEmpty()) return@Canvas
+        if (!isActive || waveform.isEmpty()) return@Canvas
         val stepX = size.width / (waveform.size - 1).coerceAtLeast(1)
         val path = Path()
         for (i in waveform.indices) {
             val sample = waveform[i].coerceIn(-1f, 1f)
             val x = i * stepX
-            val y = midY - sample * (size.height * 0.44f)
+            val y = midY - sample * (size.height * 0.45f)
             if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
         }
         drawPath(
             path = path,
-            color = if (isActive) accent else accent.copy(alpha = 0.45f),
+            color = accent,
             style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
         )
     }
@@ -567,22 +571,29 @@ private fun FxSpectrumAnalyzerView(
     spectrum: FloatArray,
     peakHold: FloatArray,
     accent: Color,
+    gridColor: Color,
     modifier: Modifier = Modifier
 ) {
     Canvas(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(Color.Black.copy(alpha = 0.28f))
-            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
-            .padding(horizontal = 8.dp, vertical = 8.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color.Black.copy(alpha = 0.22f))
+            .padding(horizontal = 6.dp, vertical = 6.dp)
     ) {
+        // Horizontal reference gridline
+        drawLine(
+            color = gridColor,
+            start = Offset(0f, size.height * 0.5f),
+            end = Offset(size.width, size.height * 0.5f),
+            strokeWidth = 0.75.dp.toPx()
+        )
         val count = spectrum.size.coerceAtMost(32)
         if (count <= 0) return@Canvas
         val slot = size.width / count
-        val barWidth = (slot * 0.64f).coerceAtLeast(2f)
+        val barWidth = (slot * 0.62f).coerceAtLeast(2f)
         val xOffset = (slot - barWidth) / 2f
         val brush = Brush.verticalGradient(
-            colors = listOf(accent, accent.copy(alpha = 0.35f))
+            colors = listOf(accent, accent.copy(alpha = 0.30f))
         )
         for (i in 0 until count) {
             val amp = spectrum[i].coerceIn(0f, 1f)
@@ -594,11 +605,11 @@ private fun FxSpectrumAnalyzerView(
                 size = Size(barWidth, barH),
                 cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
             )
-            if (i < peakHold.size) {
+            if (i < peakHold.size && peakHold[i] > 0.01f) {
                 val peak = peakHold[i].coerceIn(0f, 1f)
                 val peakY = (size.height - size.height * peak).coerceIn(0f, size.height - 2.dp.toPx())
                 drawRect(
-                    color = Color.White.copy(alpha = 0.78f),
+                    color = accent.copy(alpha = 0.85f),
                     topLeft = Offset(x, peakY),
                     size = Size(barWidth, 1.5.dp.toPx())
                 )
@@ -615,13 +626,13 @@ private fun TenBandEqualizerBank(
 ) {
     val colors = SonicColors.current
     Column {
-        // Response curve preview bar
+        // Recessed spline response preview
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(34.dp)
+                .height(40.dp)
                 .clip(RoundedCornerShape(10.dp))
-                .background(colors.surfaceMuted)
+                .background(colors.consoleBg)
                 .border(1.dp, colors.line, RoundedCornerShape(10.dp))
                 .padding(horizontal = 12.dp, vertical = 6.dp)
         ) {
@@ -633,16 +644,33 @@ private fun TenBandEqualizerBank(
                 strokeWidth = 1.dp.toPx()
             )
             if (bandsDb.size >= 2) {
-                val path = Path()
+                val strokePath = Path()
+                val fillPath = Path()
                 val step = size.width / (bandsDb.size - 1)
                 bandsDb.forEachIndexed { idx, db ->
                     val x = idx * step
                     val y = midY - (db.coerceIn(-12f, 12f) / 12f) * (size.height * 0.44f)
-                    if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                    if (idx == 0) {
+                        strokePath.moveTo(x, y)
+                        fillPath.moveTo(x, midY)
+                        fillPath.lineTo(x, y)
+                    } else {
+                        strokePath.lineTo(x, y)
+                        fillPath.lineTo(x, y)
+                    }
+                    if (idx == bandsDb.lastIndex) {
+                        fillPath.lineTo(x, midY)
+                        fillPath.close()
+                    }
                 }
+                val tint = if (enabled) colors.primaryBright else colors.inkMuted
                 drawPath(
-                    path = path,
-                    color = if (enabled) colors.primaryBright else colors.inkMuted,
+                    path = fillPath,
+                    color = tint.copy(alpha = 0.16f)
+                )
+                drawPath(
+                    path = strokePath,
+                    color = tint,
                     style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
                 )
             }
@@ -653,14 +681,13 @@ private fun TenBandEqualizerBank(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(168.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                .height(166.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             bandsDb.forEachIndexed { index, db ->
                 VerticalEqFader(
                     label = EQ_BAND_LABELS.getOrElse(index) { "" },
                     gainDb = db,
-                    enabled = true,
                     activeTint = if (enabled) colors.primaryBright else colors.inkSecondary,
                     onGainChange = { newDb -> onBandChange(index, newDb) },
                     modifier = Modifier
@@ -676,7 +703,6 @@ private fun TenBandEqualizerBank(
 private fun VerticalEqFader(
     label: String,
     gainDb: Float,
-    enabled: Boolean,
     activeTint: Color,
     onGainChange: (Float) -> Unit,
     modifier: Modifier = Modifier
@@ -703,13 +729,13 @@ private fun VerticalEqFader(
                 .onSizeChanged { size ->
                     trackHeightPx = size.height.toFloat().coerceAtLeast(1f)
                 }
-                .pointerInput(enabled) {
+                .pointerInput(Unit) {
                     detectTapGestures { offset ->
                         val frac = 1f - (offset.y / trackHeightPx).coerceIn(0f, 1f)
                         onGainChange((-12f + frac * 24f).coerceIn(-12f, 12f))
                     }
                 }
-                .pointerInput(enabled) {
+                .pointerInput(Unit) {
                     detectVerticalDragGestures { change, _ ->
                         change.consume()
                         val frac = 1f - (change.position.y / trackHeightPx).coerceIn(0f, 1f)
@@ -720,22 +746,31 @@ private fun VerticalEqFader(
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val cx = size.width / 2f
-                val trackW = 4.dp.toPx()
-                drawRoundRect(
-                    color = colors.surfaceMuted,
-                    topLeft = Offset(cx - trackW / 2f, 4.dp.toPx()),
-                    size = Size(trackW, (size.height - 8.dp.toPx()).coerceAtLeast(1f)),
-                    cornerRadius = CornerRadius(trackW / 2f, trackW / 2f)
-                )
+                val trackW = 3.5.dp.toPx()
                 val usableH = (size.height - 16.dp.toPx()).coerceAtLeast(1f)
                 val topPad = 8.dp.toPx()
                 val midY = topPad + usableH * 0.5f
                 val thumbY = topPad + usableH * (1f - normalized)
 
+                drawRoundRect(
+                    color = colors.surfaceElevated,
+                    topLeft = Offset(cx - trackW / 2f, topPad),
+                    size = Size(trackW, usableH),
+                    cornerRadius = CornerRadius(trackW / 2f, trackW / 2f)
+                )
+
+                // Zero dB center tick
+                drawLine(
+                    color = colors.inkMuted.copy(alpha = 0.45f),
+                    start = Offset(cx - 5.dp.toPx(), midY),
+                    end = Offset(cx + 5.dp.toPx(), midY),
+                    strokeWidth = 1.dp.toPx()
+                )
+
                 val fillTop = minOf(midY, thumbY)
                 val fillBottom = maxOf(midY, thumbY)
                 drawRoundRect(
-                    color = activeTint.copy(alpha = 0.72f),
+                    color = activeTint.copy(alpha = 0.80f),
                     topLeft = Offset(cx - trackW / 2f, fillTop),
                     size = Size(trackW, (fillBottom - fillTop).coerceAtLeast(2f)),
                     cornerRadius = CornerRadius(trackW / 2f, trackW / 2f)

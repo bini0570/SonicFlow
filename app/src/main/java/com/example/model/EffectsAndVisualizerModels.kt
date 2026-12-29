@@ -1,7 +1,6 @@
 package com.example.model
 
 import androidx.compose.runtime.Immutable
-import java.util.Locale
 import kotlin.math.abs
 
 enum class AppThemeMode(val label: String) {
@@ -17,10 +16,10 @@ enum class ReverbMode(
     val stereoWidth: Float,
     val preDelayMs: Float
 ) {
-    ROOM("Room", 0.54f, 0.46f, 0.28f, 12f),
-    HALL("Hall", 0.78f, 0.24f, 0.52f, 30f),
-    AMBIENT("Ambient", 0.87f, 0.16f, 0.66f, 44f),
-    DEEP_SPACE("Deep Space", 0.93f, 0.10f, 0.78f, 62f)
+    ROOM("Room", 0.54f, 0.48f, 0.30f, 12f),
+    HALL("Hall", 0.78f, 0.26f, 0.56f, 28f),
+    AMBIENT("Ambient", 0.87f, 0.16f, 0.72f, 44f),
+    DEEP_SPACE("Deep Space", 0.93f, 0.08f, 0.86f, 64f)
 }
 
 enum class EqPreset(
@@ -38,16 +37,8 @@ enum class EqPreset(
     ACOUSTIC("Acoustic", listOf(3.0f, 2.5f, 1.5f, 0.5f, 1.0f, 1.5f, 2.5f, 3.0f, 3.5f, 2.0f), -0.5f)
 }
 
-enum class QuickSoundPreset(val label: String) {
-    NORMAL("Normal"),
-    SLOWED_REVERB("Slowed + Reverb"),
-    DEEP_SPACE("Deep Space"),
-    BASS_BOOST("Bass Boost"),
-    ROCK("Rock"),
-    HIP_HOP("Hip-Hop"),
-    ELECTRONIC("Electronic"),
-    ACOUSTIC("Acoustic")
-}
+const val MIN_PLAYBACK_SPEED = 0.20f
+const val MAX_PLAYBACK_SPEED = 2.00f
 
 val EQ_BAND_LABELS = listOf("32", "64", "125", "250", "500", "1k", "2k", "4k", "8k", "16k")
 val EQ_BAND_FULL_LABELS = listOf("32Hz", "64Hz", "125Hz", "250Hz", "500Hz", "1kHz", "2kHz", "4kHz", "8kHz", "16kHz")
@@ -102,11 +93,11 @@ data class AudioEffectsState(
     val effectiveSpeed: Float
         get() {
             if (!masterEnabled) return 1.00f
-            val raw = if (speed.isFinite()) speed.coerceIn(0.50f, 1.00f) else 1.00f
-            return if (slowedEnabled || raw < 0.99f) raw else 1.00f
+            val raw = if (speed.isFinite()) speed.coerceIn(MIN_PLAYBACK_SPEED, MAX_PLAYBACK_SPEED) else 1.00f
+            return if (slowedEnabled) raw else 1.00f
         }
 
-    // Pitch automatically lowers proportionally when playback speed decreases (no independent pitch)
+    // Pitch naturally lowers/raises proportionally with playback speed (no independent pitch control)
     val effectivePitch: Float
         get() = effectiveSpeed
 
@@ -115,18 +106,6 @@ data class AudioEffectsState(
             !eqEnabled &&
             !reverbEnabled &&
             !bassBoostEnabled
-
-    fun activeSummaryTags(): List<String> {
-        if (!masterEnabled) return listOf("Master Off")
-        val tags = mutableListOf<String>()
-        val spd = effectiveSpeed
-        if (abs(spd - 1.00f) >= 0.015f) tags += String.format(Locale.US, "Slowed %.2fx", spd)
-        if (eqEnabled) tags += "EQ ${eqPreset.label}"
-        if (bassBoostEnabled) tags += "Bass ${(bassIntensity * 100).toInt()}%"
-        if (reverbEnabled) tags += "${reverbMode.label} ${(reverbIntensity * 100).toInt()}%"
-        if (tags.isEmpty()) tags += "Studio Clean"
-        return tags
-    }
 
     fun hasAnyActiveEffect(): Boolean =
         masterEnabled && (

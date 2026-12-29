@@ -11,7 +11,6 @@ import com.example.model.AudioEffectsState
 import com.example.model.AudioTrack
 import com.example.model.EQ_BAND_COUNT
 import com.example.model.EqPreset
-import com.example.model.QuickSoundPreset
 import com.example.model.ReverbMode
 import com.example.model.UserSettings
 import kotlinx.coroutines.flow.first
@@ -63,14 +62,17 @@ class ExampleRobolectricTest {
             listOf("Room", "Hall", "Ambient", "Deep Space"),
             ReverbMode.entries.map { it.label }
         )
-        assertEquals(8, QuickSoundPreset.entries.size)
     }
 
     @Test
-    fun slowedSpeedAutomaticallyLinksPitchInAudioEffectsState() {
-        val fx = AudioEffectsState(masterEnabled = true, slowedEnabled = true, speed = 0.80f)
-        assertEquals(0.80f, fx.effectiveSpeed, 0.0001f)
-        assertEquals(0.80f, fx.effectivePitch, 0.0001f)
+    fun speedRangeAllowsPointTwoToTwoPointZeroWithLinkedPitch() {
+        val slowFx = AudioEffectsState(masterEnabled = true, slowedEnabled = true, speed = 0.20f)
+        assertEquals(0.20f, slowFx.effectiveSpeed, 0.0001f)
+        assertEquals(0.20f, slowFx.effectivePitch, 0.0001f)
+
+        val fastFx = AudioEffectsState(masterEnabled = true, slowedEnabled = true, speed = 2.00f)
+        assertEquals(2.00f, fastFx.effectiveSpeed, 0.0001f)
+        assertEquals(2.00f, fastFx.effectivePitch, 0.0001f)
     }
 
     @Test

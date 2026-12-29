@@ -1,8 +1,15 @@
 package com.example.ui.deck
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -20,7 +27,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -60,12 +66,14 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.example.audio.PlaybackUiState
 import com.example.model.AudioEffectsState
+import com.example.model.MAX_PLAYBACK_SPEED
+import com.example.model.MIN_PLAYBACK_SPEED
 import com.example.model.RepeatModeOption
 import com.example.model.VisualizerFrame
 import com.example.model.formatDuration
 import com.example.model.speedToSemitones
 import com.example.ui.ArtworkBox
-import com.example.ui.EmeraldSlider
+import com.example.ui.VelvetSlider
 import com.example.ui.rememberDynamicAccent
 import com.example.ui.tactilePress
 import com.example.ui.theme.SonicColors
@@ -134,7 +142,7 @@ fun DeckScreen(
             .background(
                 Brush.verticalGradient(
                     colors = listOf(
-                        adaptiveAccent.copy(alpha = if (colors.isDark) 0.24f else 0.16f),
+                        adaptiveAccent.copy(alpha = if (colors.isDark) 0.24f else 0.14f),
                         colors.bg,
                         colors.bg
                     )
@@ -161,10 +169,10 @@ fun DeckScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 24.dp, vertical = 12.dp),
+                .padding(horizontal = 24.dp, vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Top bar: Collapse + Now Playing label + FX Studio Shortcut (#8)
+            // Top Bar: Collapse + Now Playing + FX Studio Shortcut
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -186,8 +194,8 @@ fun DeckScreen(
                 Surface(
                     modifier = Modifier.tactilePress(onClick = onOpenFxStudio),
                     shape = CircleShape,
-                    color = colors.primarySoft,
-                    border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.45f))
+                    color = colors.surface,
+                    border = BorderStroke(1.dp, colors.lineStrong)
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
@@ -198,33 +206,42 @@ fun DeckScreen(
                             imageVector = Icons.Rounded.GraphicEq,
                             contentDescription = null,
                             tint = colors.primaryBright,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(15.dp)
                         )
                         Text(
                             text = "FX Studio",
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = colors.primaryBright
+                            color = colors.ink
                         )
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.weight(0.55f))
-
-            // 1. Album Artwork
-            ArtworkBox(
-                artworkUri = track?.artworkUri,
-                size = 276.dp,
-                cornerRadius = 28.dp,
-                isPlaying = false,
-                contentDescription = track?.title,
-                modifier = Modifier.graphicsLayer {
-                    scaleX = artworkScale
-                    scaleY = artworkScale
-                }
-            )
-
             Spacer(modifier = Modifier.weight(0.45f))
+
+            // 1. Album Artwork with crossfade/scale transition on track changes
+            AnimatedContent(
+                targetState = track?.uriString.orEmpty(),
+                transitionSpec = {
+                    (fadeIn(tween(280)) + scaleIn(initialScale = 0.93f, animationSpec = tween(280))) togetherWith
+                        (fadeOut(tween(180)) + scaleOut(targetScale = 0.96f, animationSpec = tween(180)))
+                },
+                label = "artworkTransition"
+            ) { _ ->
+                ArtworkBox(
+                    artworkUri = track?.artworkUri,
+                    size = 280.dp,
+                    cornerRadius = 24.dp,
+                    isPlaying = false,
+                    contentDescription = track?.title,
+                    modifier = Modifier.graphicsLayer {
+                        scaleX = artworkScale
+                        scaleY = artworkScale
+                    }
+                )
+            }
+
+            Spacer(modifier = Modifier.weight(0.40f))
 
             // 2. Song Title & Artist
             Column(
@@ -238,7 +255,7 @@ fun DeckScreen(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(3.dp))
                 Text(
                     text = track?.artist ?: "Select a song from Library",
                     style = MaterialTheme.typography.bodyLarge,
@@ -248,9 +265,9 @@ fun DeckScreen(
                 )
             }
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
-            // 3. Animated Waveform responsive to live audio
+            // 3. Audio-reactive Waveform (zero fake idle motion)
             NowPlayingWaveformBars(
                 waveform = visualizerFrame.waveform,
                 spectrum = visualizerFrame.spectrum,
@@ -259,13 +276,13 @@ fun DeckScreen(
                 isPlaying = playbackState.isPlaying,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(40.dp)
+                    .height(36.dp)
             )
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
-            // 4. Seekable Progress Bar
-            EmeraldSlider(
+            // 4. Seekable Custom Progress Bar
+            VelvetSlider(
                 value = displayPosMs.toFloat(),
                 onValueChange = { value ->
                     isDraggingSeek = true
@@ -307,7 +324,7 @@ fun DeckScreen(
                         imageVector = Icons.Rounded.Shuffle,
                         contentDescription = "Shuffle",
                         tint = if (playbackState.shuffleEnabled) colors.primaryBright else colors.inkMuted,
-                        modifier = Modifier.size(24.dp)
+                        modifier = Modifier.size(23.dp)
                     )
                 }
 
@@ -325,8 +342,8 @@ fun DeckScreen(
 
                 Surface(
                     modifier = Modifier
-                        .size(72.dp)
-                        .tactilePress(pressedScale = 0.91f, onClick = onTogglePlayPause),
+                        .size(68.dp)
+                        .tactilePress(pressedScale = 0.90f, onClick = onTogglePlayPause),
                     shape = CircleShape,
                     color = colors.primary
                 ) {
@@ -339,7 +356,7 @@ fun DeckScreen(
                             },
                             contentDescription = if (playbackState.isPlaying) "Pause" else "Play",
                             tint = colors.onPrimary,
-                            modifier = Modifier.size(36.dp)
+                            modifier = Modifier.size(34.dp)
                         )
                     }
                 }
@@ -370,18 +387,18 @@ fun DeckScreen(
                         } else {
                             colors.inkMuted
                         },
-                        modifier = Modifier.size(24.dp)
+                        modifier = Modifier.size(23.dp)
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
-            // 7. Playback Speed (0.50x - 1.00x, synced directly with FX Studio Slowed engine)
-            val spd = effectsState.speed.coerceIn(0.50f, 1.00f)
+            // 7. Playback Speed (0.2x - 2.0x synced directly with Slowed DSP engine)
+            val spd = effectsState.effectiveSpeed.coerceIn(MIN_PLAYBACK_SPEED, MAX_PLAYBACK_SPEED)
             val semitones = speedToSemitones(spd)
             Surface(
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(16.dp),
                 color = colors.surface,
                 border = BorderStroke(1.dp, colors.line)
             ) {
@@ -411,15 +428,16 @@ fun DeckScreen(
                             color = colors.primaryBright
                         )
                     }
-                    EmeraldSlider(
+                    VelvetSlider(
                         value = spd,
                         onValueChange = onSlowedSpeedChange,
-                        valueRange = 0.50f..1.00f
+                        valueRange = MIN_PLAYBACK_SPEED..MAX_PLAYBACK_SPEED,
+                        detentValue = 1.00f
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.weight(0.25f))
+            Spacer(modifier = Modifier.weight(0.20f))
         }
     }
 }
@@ -436,7 +454,7 @@ private fun NowPlayingWaveformBars(
     Canvas(modifier = modifier) {
         val barCount = 44
         val slot = size.width / barCount
-        val barWidth = (slot * 0.54f).coerceAtLeast(2f)
+        val barWidth = (slot * 0.52f).coerceAtLeast(2f)
         val xOffset = (slot - barWidth) / 2f
         val midY = size.height / 2f
 
@@ -446,11 +464,11 @@ private fun NowPlayingWaveformBars(
             val waveAmp = if (waveform.isNotEmpty()) abs(waveform[waveIdx]) else 0f
             val specAmp = if (spectrum.isNotEmpty()) spectrum[specIdx] else 0f
             val combined = if (isPlaying) {
-                (waveAmp * 0.55f + specAmp * 0.75f).coerceIn(0.10f, 1f)
+                (waveAmp * 0.55f + specAmp * 0.75f).coerceIn(0.08f, 1f)
             } else {
-                0.12f
+                0.08f
             }
-            val barHeight = (size.height * combined).coerceAtLeast(4.dp.toPx())
+            val barHeight = (size.height * combined).coerceAtLeast(3.dp.toPx())
             val x = i * slot + xOffset
             drawRoundRect(
                 color = if (isPlaying) accent else muted,

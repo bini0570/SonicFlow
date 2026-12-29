@@ -14,7 +14,6 @@ import com.example.model.DspTelemetry
 import com.example.model.EQ_BAND_COUNT
 import com.example.model.EQ_BAND_FREQS_HZ
 import com.example.model.ReverbMode
-import com.example.model.normalizeEqBands
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicBoolean
@@ -57,8 +56,8 @@ class VelvetAudioProcessorChain(
     override fun getAudioProcessors(): Array<AudioProcessor> = processors
 
     override fun applyPlaybackParameters(playbackParameters: PlaybackParameters): PlaybackParameters {
-        val speed = playbackParameters.speed.safeCoerceIn(0.50f, 1.00f, 1.00f)
-        val pitch = playbackParameters.pitch.safeCoerceIn(0.50f, 1.00f, speed)
+        val speed = playbackParameters.speed.safeCoerceIn(0.20f, 2.00f, 1.00f)
+        val pitch = playbackParameters.pitch.safeCoerceIn(0.20f, 2.00f, speed)
         val pitchLinked = abs(speed - pitch) < 0.005f
 
         if (pitchLinked) {
@@ -231,7 +230,7 @@ class VelvetDspAudioProcessor : BaseAudioProcessor() {
     }
 
     fun getMediaDuration(playoutDuration: Long): Long {
-        val speed = activeVarispeed.safeCoerceIn(0.50f, 1.00f, 1.00f)
+        val speed = activeVarispeed.safeCoerceIn(0.20f, 2.00f, 1.00f)
         return if (abs(speed - 1.0f) < 0.0005f) {
             playoutDuration
         } else {
@@ -241,7 +240,7 @@ class VelvetDspAudioProcessor : BaseAudioProcessor() {
 
     private fun resolveTargetVarispeed(state: AudioEffectsState, managed: Float?): Float {
         if (managed != null) {
-            return managed.safeCoerceIn(0.50f, 1.00f, 1.00f)
+            return managed.safeCoerceIn(0.20f, 2.00f, 1.00f)
         }
         return state.effectiveSpeed
     }
@@ -370,9 +369,10 @@ class VelvetDspAudioProcessor : BaseAudioProcessor() {
         curPreampLinear = if (eqOn) {
             10.0.pow((state.eqPreampDb.safeCoerceIn(-6f, 6f, 0f) / 20.0)).toFloat()
         } else 1.0f
-        val eqList = normalizeEqBands(state.eqBandsDb)
+        val rawBands = state.eqBandsDb
         for (i in 0 until EQ_BAND_COUNT) {
-            curEqDb[i] = if (eqOn) eqList[i] else 0f
+            val rawDb = if (i < rawBands.size) rawBands[i] else 0f
+            curEqDb[i] = if (eqOn && rawDb.isFinite()) rawDb.coerceIn(-12f, 12f) else 0f
         }
 
         curBassGain = if (masterOn && state.bassBoostEnabled) state.bassIntensity.safeCoerceIn(0f, 1f, 0.60f) else 0f
@@ -437,7 +437,7 @@ class VelvetDspAudioProcessor : BaseAudioProcessor() {
                     )
                 }
 
-                varispeedCursor += curVarispeed.safeCoerceIn(0.50f, 1.00f, 1.00f).toDouble()
+                varispeedCursor += curVarispeed.safeCoerceIn(0.20f, 2.00f, 1.00f).toDouble()
                 outFrames++
             }
             if (tapVisualizer) visualizerWritePos = ringPos
@@ -470,9 +470,10 @@ class VelvetDspAudioProcessor : BaseAudioProcessor() {
         val tPreamp = if (eqOn) {
             10.0.pow((state.eqPreampDb.safeCoerceIn(-6f, 6f, 0f) / 20.0)).toFloat()
         } else 1.0f
-        val eqList = normalizeEqBands(state.eqBandsDb)
+        val rawBands = state.eqBandsDb
         for (idx in 0 until EQ_BAND_COUNT) {
-            targetEqDb[idx] = if (eqOn) eqList[idx] else 0f
+            val rawDb = if (idx < rawBands.size) rawBands[idx] else 0f
+            targetEqDb[idx] = if (eqOn && rawDb.isFinite()) rawDb.coerceIn(-12f, 12f) else 0f
         }
 
         val tBass = if (masterOn && state.bassBoostEnabled) state.bassIntensity.safeCoerceIn(0f, 1f, 0.60f) else 0f
@@ -567,15 +568,15 @@ class VelvetDspAudioProcessor : BaseAudioProcessor() {
         }
         if (inputBuffer.hasRemaining()) inputBuffer.position(inputBuffer.limit())
 
-        val minSpeed = minOf(curVarispeed, tVarispeed, 0.50f).safeCoerceIn(0.45f, 1.00f, 0.50f)
+        val minSpeed = minOf(curVarispeed, tVarispeed).safeCoerceIn(0.20f, 2.00f, 0.20f)
         val span = (frameCount - 2.0) - varispeedCursor
-        val maxOutFrames = if (span <= 0.0) 4 else (ceil(span / minSpeed).toInt() + 8)
+        val maxOutFrames = if (span <= 0.0) 8 else (ceil(span / minSpeed).toInt() + 12)
         val outputBuffer = replaceOutputBuffer(maxOutFrames * frameBytes)
         outputBuffer.order(ByteOrder.LITTLE_ENDIAN)
 
         var outFrameIdx = 0
         while (floor(varispeedCursor).toInt() + 2 < frameCount && outFrameIdx < maxOutFrames) {
-            curVarispeed = (curVarispeed + (tVarispeed - curVarispeed) * vSmooth).safeCoerceIn(0.50f, 1.00f, tVarispeed)
+            curVarispeed = (curVarispeed + (tVarispeed - curVarispeed) * vSmooth).safeCoerceIn(0.20f, 2.00f, tVarispeed)
             slewParameters(tPreamp, tBass, tReverb, tPreDelaySamples, smooth)
             if ((outFrameIdx and 31) == 0) {
                 updateCoefficientsIfNeeded()
@@ -604,7 +605,7 @@ class VelvetDspAudioProcessor : BaseAudioProcessor() {
                 writeSampleNormalized(outputBuffer, catmullRomSample(2 + c, i, t, frameCount))
             }
 
-            varispeedCursor += curVarispeed.safeCoerceIn(0.45f, 1.00f, 1.00f).toDouble()
+            varispeedCursor += curVarispeed.safeCoerceIn(0.20f, 2.00f, 1.00f).toDouble()
             outFrameIdx++
         }
 

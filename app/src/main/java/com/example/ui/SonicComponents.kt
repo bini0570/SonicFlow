@@ -19,6 +19,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -41,21 +43,22 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -64,9 +67,13 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -85,6 +92,7 @@ import com.example.ui.theme.InterFont
 import com.example.ui.theme.SonicColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
 
 fun Modifier.tactilePress(
     enabled: Boolean = true,
@@ -128,94 +136,27 @@ fun CenteredNexoraBanner(modifier: Modifier = Modifier) {
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(top = 12.dp, bottom = 6.dp),
+            .padding(top = 10.dp, bottom = 2.dp),
         contentAlignment = Alignment.Center
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            BannerAccentTicks(color = colors.primaryBright, mirrored = false)
-            Text(
-                text = "NEXORA",
-                style = TextStyle(
-                    fontFamily = InterFont,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 24.sp,
-                    letterSpacing = 7.sp,
-                    brush = gradient
-                ),
-                maxLines = 1
-            )
-            BannerAccentTicks(color = colors.primaryBright, mirrored = true)
-        }
-    }
-}
-
-@Composable
-private fun BannerAccentTicks(color: Color, mirrored: Boolean) {
-    Canvas(modifier = Modifier.size(width = 16.dp, height = 14.dp)) {
-        val heights = if (mirrored) floatArrayOf(0.85f, 0.52f, 0.28f) else floatArrayOf(0.28f, 0.52f, 0.85f)
-        val barWidth = 2.dp.toPx()
-        val gap = (size.width - barWidth * 3f) / 2f
-        heights.forEachIndexed { i, factor ->
-            val h = size.height * factor
-            val x = i * (barWidth + gap)
-            drawRoundRect(
-                color = color.copy(alpha = 0.45f + factor * 0.45f),
-                topLeft = Offset(x, (size.height - h) / 2f),
-                size = Size(barWidth, h),
-                cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
-            )
-        }
-    }
-}
-
-@Composable
-fun HeroGradientCard(
-    modifier: Modifier = Modifier,
-    cornerRadius: Dp = 26.dp,
-    contentPadding: PaddingValues = PaddingValues(18.dp),
-    content: @Composable ColumnScope.() -> Unit
-) {
-    val colors = SonicColors.current
-    val brush = Brush.linearGradient(
-        colors = listOf(colors.heroStart, colors.heroMid, colors.heroEnd),
-        start = Offset(0f, 0f),
-        end = Offset(1000f, 700f)
-    )
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .border(
-                width = 1.dp,
-                color = colors.primaryBright.copy(alpha = 0.20f),
-                shape = RoundedCornerShape(cornerRadius)
+        Text(
+            text = "NEXORA",
+            style = TextStyle(
+                fontFamily = InterFont,
+                fontWeight = FontWeight.Bold,
+                fontSize = 21.sp,
+                letterSpacing = 8.sp,
+                brush = gradient
             ),
-        shape = RoundedCornerShape(cornerRadius),
-        color = Color.Transparent,
-        tonalElevation = 0.dp,
-        shadowElevation = 0.dp
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(brush)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(contentPadding),
-                content = content
-            )
-        }
+            maxLines = 1
+        )
     }
 }
 
 @Composable
 fun CleanCard(
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 22.dp,
+    cornerRadius: Dp = 18.dp,
     containerColor: Color = SonicColors.current.surface,
     borderColor: Color = SonicColors.current.line,
     contentPadding: PaddingValues = PaddingValues(16.dp),
@@ -283,16 +224,11 @@ fun FilterChipPill(
         animationSpec = tween(200, easing = FastOutSlowInEasing),
         label = "pillFg"
     )
-    val borderColor by animateColorAsState(
-        targetValue = if (selected) colors.primaryBright.copy(alpha = 0.45f) else colors.line,
-        animationSpec = tween(200),
-        label = "pillBorder"
-    )
     Surface(
         modifier = modifier.tactilePress(onClick = onClick),
         shape = CircleShape,
         color = bg,
-        border = BorderStroke(1.dp, borderColor),
+        border = if (selected) null else BorderStroke(1.dp, colors.line),
         tonalElevation = 0.dp
     ) {
         Text(
@@ -301,7 +237,7 @@ fun FilterChipPill(
             color = fg,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 15.dp, vertical = 9.dp)
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
         )
     }
 }
@@ -318,7 +254,7 @@ fun PrimaryPillButton(
     Button(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.height(48.dp),
+        modifier = modifier.height(44.dp),
         shape = CircleShape,
         colors = ButtonDefaults.buttonColors(
             containerColor = colors.primary,
@@ -326,7 +262,7 @@ fun PrimaryPillButton(
             disabledContainerColor = colors.surfaceMuted,
             disabledContentColor = colors.inkMuted
         ),
-        contentPadding = PaddingValues(horizontal = 20.dp)
+        contentPadding = PaddingValues(horizontal = 18.dp)
     ) {
         if (icon != null) {
             Icon(
@@ -348,7 +284,7 @@ fun PrimaryPillButton(
 fun ArtworkBox(
     artworkUri: Uri?,
     size: Dp,
-    cornerRadius: Dp = 14.dp,
+    cornerRadius: Dp = 12.dp,
     isPlaying: Boolean = false,
     contentDescription: String? = null,
     modifier: Modifier = Modifier
@@ -378,18 +314,18 @@ fun ArtworkBox(
                     colors = listOf(colors.surfaceMuted, colors.surfaceElevated)
                 )
             )
-            .border(1.dp, colors.lineStrong.copy(alpha = 0.7f), RoundedCornerShape(cornerRadius)),
+            .border(0.5.dp, colors.lineStrong.copy(alpha = 0.65f), RoundedCornerShape(cornerRadius)),
         contentAlignment = Alignment.Center
     ) {
         if (!imageLoaded) {
-            val iconSize = (size * 0.42f).coerceIn(18.dp, 72.dp)
+            val iconSize = (size * 0.40f).coerceIn(16.dp, 68.dp)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(
                         Brush.radialGradient(
                             colors = listOf(
-                                colors.primary.copy(alpha = 0.22f),
+                                colors.primary.copy(alpha = 0.20f),
                                 Color.Transparent
                             )
                         )
@@ -420,7 +356,7 @@ fun ArtworkBox(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.34f)),
+                    .background(Color.Black.copy(alpha = 0.36f)),
                 contentAlignment = Alignment.Center
             ) {
                 MiniEqualizerBars(color = colors.primaryBright)
@@ -453,8 +389,8 @@ fun MiniEqualizerBars(
         animationSpec = infiniteRepeatable(tween(470, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "b3"
     )
-    Canvas(modifier = modifier.size(18.dp, 14.dp)) {
-        val barWidth = 3.dp.toPx()
+    Canvas(modifier = modifier.size(16.dp, 13.dp)) {
+        val barWidth = 2.6.dp.toPx()
         val gap = (size.width - barWidth * 3f) / 2f
         val heights = floatArrayOf(b1, b2, b3)
         heights.forEachIndexed { idx, frac ->
@@ -470,6 +406,10 @@ fun MiniEqualizerBars(
     }
 }
 
+/**
+ * Clean edge-to-edge pro track list row with subtle active tint and optional hairline divider,
+ * avoiding heavy card clutter around every list element.
+ */
 @Composable
 fun CleanTrackRow(
     track: AudioTrack,
@@ -477,38 +417,32 @@ fun CleanTrackRow(
     isPlaying: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    trailingBadge: String? = null
+    trailingBadge: String? = null,
+    showDivider: Boolean = true
 ) {
     val colors = SonicColors.current
     val rowBg by animateColorAsState(
-        targetValue = if (isCurrent) colors.primarySoft else colors.surface,
+        targetValue = if (isCurrent) colors.primarySoft.copy(alpha = 0.65f) else Color.Transparent,
         animationSpec = tween(220),
         label = "rowBg"
     )
-    val borderColor by animateColorAsState(
-        targetValue = if (isCurrent) colors.primary.copy(alpha = 0.48f) else colors.line,
-        animationSpec = tween(220),
-        label = "rowBorder"
-    )
-    Surface(
+    Column(
         modifier = modifier
             .fillMaxWidth()
-            .tactilePress(onClick = onClick),
-        shape = RoundedCornerShape(18.dp),
-        color = rowBg,
-        border = BorderStroke(1.dp, borderColor),
-        tonalElevation = 0.dp
+            .clip(RoundedCornerShape(14.dp))
+            .background(rowBg)
+            .tactilePress(pressedScale = 0.985f, onClick = onClick)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 8.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             ArtworkBox(
                 artworkUri = track.artworkUri,
-                size = 50.dp,
-                cornerRadius = 13.dp,
+                size = 48.dp,
+                cornerRadius = 10.dp,
                 isPlaying = isCurrent && isPlaying,
                 contentDescription = track.title
             )
@@ -531,20 +465,22 @@ fun CleanTrackRow(
                 )
             }
             Spacer(modifier = Modifier.width(10.dp))
-            Column(horizontalAlignment = Alignment.End) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 if (trailingBadge != null) {
                     Surface(
                         shape = CircleShape,
-                        color = colors.primary.copy(alpha = 0.14f)
+                        color = colors.surfaceMuted
                     ) {
                         Text(
                             text = trailingBadge,
                             style = MaterialTheme.typography.labelSmall,
-                            color = colors.primaryBright,
+                            color = colors.inkSecondary,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                         )
                     }
-                    Spacer(modifier = Modifier.height(3.dp))
                 }
                 Text(
                     text = formatDuration(track.durationMs),
@@ -552,6 +488,13 @@ fun CleanTrackRow(
                     color = if (isCurrent) colors.primaryBright else colors.inkMuted
                 )
             }
+        }
+        if (showDivider && !isCurrent) {
+            HorizontalDivider(
+                color = colors.line,
+                thickness = 0.5.dp,
+                modifier = Modifier.padding(start = 68.dp, end = 8.dp)
+            )
         }
     }
 }
@@ -565,16 +508,16 @@ fun CleanSwitch(
     val colors = SonicColors.current
     val trackColor by animateColorAsState(
         targetValue = if (checked) colors.primary else colors.surfaceMuted,
-        animationSpec = tween(220),
+        animationSpec = tween(200),
         label = "switchTrack"
     )
     val borderColor by animateColorAsState(
-        targetValue = if (checked) colors.primaryBright.copy(alpha = 0.6f) else colors.lineStrong,
-        animationSpec = tween(220),
+        targetValue = if (checked) colors.primaryBright.copy(alpha = 0.55f) else colors.lineStrong,
+        animationSpec = tween(200),
         label = "switchBorder"
     )
     val thumbOffset by animateDpAsState(
-        targetValue = if (checked) 22.dp else 3.dp,
+        targetValue = if (checked) 21.dp else 3.dp,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioNoBouncy,
             stiffness = Spring.StiffnessMedium
@@ -583,7 +526,7 @@ fun CleanSwitch(
     )
     Box(
         modifier = modifier
-            .size(width = 48.dp, height = 28.dp)
+            .size(width = 46.dp, height = 26.dp)
             .clip(CircleShape)
             .background(trackColor)
             .border(1.dp, borderColor, CircleShape)
@@ -593,39 +536,161 @@ fun CleanSwitch(
         Box(
             modifier = Modifier
                 .offset(x = thumbOffset)
-                .size(21.dp)
+                .size(19.dp)
                 .clip(CircleShape)
                 .background(if (checked) colors.onPrimary else colors.inkSecondary)
         )
     }
 }
 
+/**
+ * Custom pro-audio horizontal slider with sleek 4dp track, glowing active fill,
+ * optional center-detent tick, and responsive machined thumb with haptic detent feedback.
+ */
 @Composable
-fun EmeraldSlider(
+fun VelvetSlider(
     value: Float,
     onValueChange: (Float) -> Unit,
     valueRange: ClosedFloatingPointRange<Float>,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    detentValue: Float? = null,
     onValueChangeFinished: (() -> Unit)? = null
 ) {
     val colors = SonicColors.current
-    Slider(
-        value = value.coerceIn(valueRange.start, valueRange.endInclusive),
-        onValueChange = onValueChange,
-        onValueChangeFinished = onValueChangeFinished,
-        valueRange = valueRange,
-        enabled = enabled,
-        modifier = modifier,
-        colors = SliderDefaults.colors(
-            thumbColor = colors.primaryBright,
-            activeTrackColor = colors.primary,
-            inactiveTrackColor = colors.surfaceMuted,
-            disabledThumbColor = colors.inkMuted,
-            disabledActiveTrackColor = colors.inkMuted.copy(alpha = 0.4f),
-            disabledInactiveTrackColor = colors.surfaceMuted
-        )
+    val haptics = LocalHapticFeedback.current
+    val minVal = valueRange.start
+    val maxVal = valueRange.endInclusive
+    val span = (maxVal - minVal).coerceAtLeast(1e-5f)
+    val clamped = value.coerceIn(minVal, maxVal)
+    val fraction = ((clamped - minVal) / span).coerceIn(0f, 1f)
+
+    var widthPx by remember { mutableFloatStateOf(1f) }
+    var isDragging by remember { mutableStateOf(false) }
+    val thumbRadiusScale by animateFloatAsState(
+        targetValue = if (isDragging) 1.28f else 1.0f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy),
+        label = "sliderThumbScale"
     )
+
+    val padPx = with(LocalDensity.current) { 10.dp.toPx() }
+
+    fun mapOffsetToValue(x: Float): Float {
+        val usable = (widthPx - padPx * 2f).coerceAtLeast(1f)
+        val rawFrac = ((x - padPx) / usable).coerceIn(0f, 1f)
+        var mapped = minVal + rawFrac * span
+        if (detentValue != null && abs(mapped - detentValue) < span * 0.024f) {
+            if (abs(clamped - detentValue) >= span * 0.024f) {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            }
+            mapped = detentValue
+        }
+        return mapped.coerceIn(minVal, maxVal)
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(34.dp)
+            .alpha(if (enabled) 1f else 0.45f)
+            .onSizeChanged { widthPx = it.width.toFloat().coerceAtLeast(1f) }
+            .pointerInput(enabled, minVal, maxVal, detentValue) {
+                if (!enabled) return@pointerInput
+                detectTapGestures { offset ->
+                    onValueChange(mapOffsetToValue(offset.x))
+                    onValueChangeFinished?.invoke()
+                }
+            }
+            .pointerInput(enabled, minVal, maxVal, detentValue) {
+                if (!enabled) return@pointerInput
+                detectHorizontalDragGestures(
+                    onDragStart = { offset ->
+                        isDragging = true
+                        onValueChange(mapOffsetToValue(offset.x))
+                    },
+                    onDragEnd = {
+                        isDragging = false
+                        onValueChangeFinished?.invoke()
+                    },
+                    onDragCancel = {
+                        isDragging = false
+                        onValueChangeFinished?.invoke()
+                    },
+                    onHorizontalDrag = { change, _ ->
+                        change.consume()
+                        onValueChange(mapOffsetToValue(change.position.x))
+                    }
+                )
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val usableW = (size.width - padPx * 2f).coerceAtLeast(1f)
+            val cy = size.height / 2f
+            val trackH = 4.dp.toPx()
+
+            // Track background
+            drawRoundRect(
+                color = colors.surfaceElevated,
+                topLeft = Offset(padPx, cy - trackH / 2f),
+                size = Size(usableW, trackH),
+                cornerRadius = CornerRadius(trackH / 2f, trackH / 2f)
+            )
+
+            // Detent origin or start
+            val originFrac = if (detentValue != null) {
+                ((detentValue - minVal) / span).coerceIn(0f, 1f)
+            } else 0f
+            val thumbX = padPx + usableW * fraction
+            val originX = padPx + usableW * originFrac
+
+            val activeLeft = minOf(originX, thumbX)
+            val activeWidth = abs(thumbX - originX)
+            if (activeWidth > 0.5f) {
+                drawRoundRect(
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(colors.primary, colors.primaryBright),
+                        startX = activeLeft,
+                        endX = activeLeft + activeWidth
+                    ),
+                    topLeft = Offset(activeLeft, cy - trackH / 2f),
+                    size = Size(activeWidth, trackH),
+                    cornerRadius = CornerRadius(trackH / 2f, trackH / 2f)
+                )
+            }
+
+            // Optional detent notch
+            if (detentValue != null) {
+                drawCircle(
+                    color = colors.inkMuted.copy(alpha = 0.7f),
+                    radius = 2.5.dp.toPx(),
+                    center = Offset(originX, cy)
+                )
+            }
+
+            // Touch halo when dragging
+            if (isDragging) {
+                drawCircle(
+                    color = colors.primaryBright.copy(alpha = 0.22f),
+                    radius = 15.dp.toPx(),
+                    center = Offset(thumbX, cy)
+                )
+            }
+
+            // Outer ring + precision machined thumb core
+            val thumbR = 7.dp.toPx() * thumbRadiusScale
+            drawCircle(
+                color = colors.surface,
+                radius = thumbR + 1.5.dp.toPx(),
+                center = Offset(thumbX, cy)
+            )
+            drawCircle(
+                color = if (enabled) colors.primaryBright else colors.inkMuted,
+                radius = thumbR,
+                center = Offset(thumbX, cy)
+            )
+        }
+    }
 }
 
 @Composable
@@ -645,7 +710,7 @@ fun EmptyStateCard(
         ) {
             Box(
                 modifier = Modifier
-                    .size(56.dp)
+                    .size(52.dp)
                     .clip(CircleShape)
                     .background(colors.primarySoft),
                 contentAlignment = Alignment.Center
@@ -654,7 +719,7 @@ fun EmptyStateCard(
                     imageVector = icon,
                     contentDescription = null,
                     tint = colors.primaryBright,
-                    modifier = Modifier.size(26.dp)
+                    modifier = Modifier.size(24.dp)
                 )
             }
             Spacer(modifier = Modifier.height(14.dp))
@@ -670,7 +735,7 @@ fun EmptyStateCard(
                 color = colors.inkSecondary
             )
             if (actionLabel != null && onAction != null) {
-                Spacer(modifier = Modifier.height(18.dp))
+                Spacer(modifier = Modifier.height(16.dp))
                 PrimaryPillButton(text = actionLabel, onClick = onAction)
             }
         }
