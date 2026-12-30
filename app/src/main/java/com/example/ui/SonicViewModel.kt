@@ -22,6 +22,9 @@ import com.example.model.MIN_PLAYBACK_SPEED
 import com.example.model.MostPlayedTrack
 import com.example.model.ReverbMode
 import com.example.model.UserSettings
+import android.net.Uri
+import com.example.audio.StudioEngine
+import com.example.model.StudioUiState
 import com.example.model.VisualizerFrame
 import com.example.model.normalizeEqBands
 import kotlinx.coroutines.CancellationException
@@ -48,6 +51,12 @@ class SonicViewModel(application: Application) : AndroidViewModel(application) {
     private val playbackController = app.playbackController
     private val dspProcessor = app.dspProcessor
     private val visualizerAnalyzer = app.visualizerAnalyzer
+    private val studioEngine = StudioEngine(app) {
+        if (playbackController.playbackState.value.isPlaying) {
+            playbackController.togglePlayPause()
+        }
+    }
+    val studioState: StateFlow<StudioUiState> = studioEngine.state
 
     private val _hasStoragePermission = MutableStateFlow(false)
     val hasStoragePermission: StateFlow<Boolean> = _hasStoragePermission.asStateFlow()
@@ -235,6 +244,7 @@ class SonicViewModel(application: Application) : AndroidViewModel(application) {
             app.contentResolver.unregisterContentObserver(contentObserver)
         } catch (_: Throwable) {
         }
+        studioEngine.release()
         playbackController.release()
     }
 
@@ -304,6 +314,7 @@ class SonicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun playTrack(track: AudioTrack, sourceList: List<AudioTrack> = filteredTracks.value) {
+        studioEngine.pauseIfPlaying()
         val queue = sourceList.ifEmpty { listOf(track) }
         val index = queue.indexOfFirst { it.id == track.id || it.uriString == track.uriString }
             .let { if (it >= 0) it else 0 }
@@ -318,6 +329,7 @@ class SonicViewModel(application: Application) : AndroidViewModel(application) {
     fun resumeContinueListening() {
         val saved = continueListening.value ?: return
         if (saved.trackUri.isBlank()) return
+        studioEngine.pauseIfPlaying()
         val library = _tracks.value
         val existingIdx = library.indexOfFirst { it.uriString == saved.trackUri }
         if (existingIdx >= 0) {
@@ -345,7 +357,12 @@ class SonicViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun togglePlayPause() = playbackController.togglePlayPause()
+    fun togglePlayPause() {
+        if (!playbackState.value.isPlaying) {
+            studioEngine.pauseIfPlaying()
+        }
+        playbackController.togglePlayPause()
+    }
 
     fun next() = playbackController.next()
 
@@ -353,11 +370,46 @@ class SonicViewModel(application: Application) : AndroidViewModel(application) {
 
     fun seekTo(positionMs: Long) = playbackController.seekTo(positionMs)
 
+    fun stopPlayback() = playbackController.stopPlayback()
+
     fun toggleShuffle() = playbackController.toggleShuffle()
 
     fun cycleRepeatMode() = playbackController.cycleRepeatMode()
 
     fun clearPlaybackError() = playbackController.clearError()
+
+    // --- Studio Editor Actions ---
+
+    fun studioImportAudio(uri: Uri) = studioEngine.importAudio(uri)
+
+    fun studioPlay() = studioEngine.play()
+
+    fun studioPause() = studioEngine.pause()
+
+    fun studioStop() = studioEngine.stop()
+
+    fun studioSeekTo(positionMs: Long) = studioEngine.seekTo(positionMs)
+
+    fun studioSetSpeed(speed: Float) = studioEngine.setSpeed(speed)
+
+    fun studioSetReverb(value: Float) = studioEngine.setReverb(value)
+
+    fun studioSetBassBoost(value: Float) = studioEngine.setBassBoost(value)
+
+    fun studioSetDeepBass(value: Float) = studioEngine.setDeepBass(value)
+
+    fun studioSetEcho(value: Float) = studioEngine.setEcho(value)
+
+    fun studioResetEffects() = studioEngine.resetEffects()
+
+    fun studioConvertAudio() = studioEngine.convertAudio()
+
+    fun studioCancelExport() = studioEngine.cancelExport()
+
+    fun studioSaveConvertedAudio(destinationUri: Uri) =
+        studioEngine.saveConvertedAudioToUri(destinationUri)
+
+    fun studioClearMessages() = studioEngine.clearMessages()
 
     // --- Unified FX Studio Controls ---
 
@@ -370,7 +422,7 @@ class SonicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun applyEqPreset(preset: EqPreset) {
-        val current = uiEffectsState.value
+        val current = _liveEffects.value ?: uiEffectsState.value
         val next = if (preset == EqPreset.CUSTOM) {
             current.copy(
                 masterEnabled = true,
@@ -390,7 +442,7 @@ class SonicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setEqBand(bandIndex: Int, gainDb: Float) {
-        val current = uiEffectsState.value
+        val current = _liveEffects.value ?: uiEffectsState.value
         val mutable = normalizeEqBands(current.eqBandsDb).toMutableList()
         if (bandIndex !in mutable.indices) return
         mutable[bandIndex] = gainDb.coerceIn(-12f, 12f)
@@ -404,27 +456,27 @@ class SonicViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    fun setEqPreamp(preampDb: Float) {
-        val current = uiEffectsState.value
+    fun setBassEnabled(enabled: Boolean) {
+        val current = _liveEffects.value ?: uiEffectsState.value
+        val nextIntensity = if (enabled && current.bassIntensity <= 0.01f) 0.60f else current.bassIntensity
         commitEffects(
             current.copy(
-                eqEnabled = true,
-                eqPreset = EqPreset.CUSTOM,
-                eqPreampDb = preampDb.coerceIn(-6f, 6f)
+                masterEnabled = if (enabled) true else current.masterEnabled,
+                bassBoostEnabled = enabled,
+                bassIntensity = nextIntensity
             ),
-            immediateSave = false
+            immediateSave = true
         )
     }
 
-    fun setBassEnabled(enabled: Boolean) {
-        commitEffects(uiEffectsState.value.copy(bassBoostEnabled = enabled), immediateSave = true)
-    }
-
     fun setBassIntensity(intensity: Float) {
+        val current = _liveEffects.value ?: uiEffectsState.value
         val clamped = intensity.coerceIn(0f, 1f)
+        val shouldEnable = clamped > 0.01f
         commitEffects(
-            uiEffectsState.value.copy(
-                bassBoostEnabled = clamped > 0.01f || uiEffectsState.value.bassBoostEnabled,
+            current.copy(
+                masterEnabled = if (shouldEnable) true else current.masterEnabled,
+                bassBoostEnabled = shouldEnable,
                 bassIntensity = clamped
             ),
             immediateSave = false
@@ -432,12 +484,21 @@ class SonicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setReverbEnabled(enabled: Boolean) {
-        commitEffects(uiEffectsState.value.copy(reverbEnabled = enabled), immediateSave = true)
+        val current = _liveEffects.value ?: uiEffectsState.value
+        commitEffects(
+            current.copy(
+                masterEnabled = if (enabled) true else current.masterEnabled,
+                reverbEnabled = enabled
+            ),
+            immediateSave = true
+        )
     }
 
     fun setReverbMode(mode: ReverbMode) {
+        val current = _liveEffects.value ?: uiEffectsState.value
         commitEffects(
-            uiEffectsState.value.copy(
+            current.copy(
+                masterEnabled = true,
                 reverbEnabled = true,
                 reverbMode = mode
             ),
@@ -446,10 +507,13 @@ class SonicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setReverbIntensity(intensity: Float) {
+        val current = _liveEffects.value ?: uiEffectsState.value
         val clamped = intensity.coerceIn(0f, 1f)
+        val shouldEnable = clamped > 0.01f
         commitEffects(
-            uiEffectsState.value.copy(
-                reverbEnabled = clamped > 0.01f || uiEffectsState.value.reverbEnabled,
+            current.copy(
+                masterEnabled = if (shouldEnable) true else current.masterEnabled,
+                reverbEnabled = shouldEnable,
                 reverbIntensity = clamped
             ),
             immediateSave = false
@@ -457,7 +521,7 @@ class SonicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setSlowedEnabled(enabled: Boolean) {
-        val current = uiEffectsState.value
+        val current = _liveEffects.value ?: uiEffectsState.value
         val nextSpeed = if (enabled && abs(current.speed - 1.00f) < 0.015f) {
             0.85f
         } else {
@@ -473,9 +537,10 @@ class SonicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setSlowedSpeed(speed: Float) {
+        val current = _liveEffects.value ?: uiEffectsState.value
         val clamped = speed.coerceIn(MIN_PLAYBACK_SPEED, MAX_PLAYBACK_SPEED)
         commitEffects(
-            uiEffectsState.value.copy(
+            current.copy(
                 slowedEnabled = abs(clamped - 1.00f) >= 0.015f,
                 speed = clamped
             ),

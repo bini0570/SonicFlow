@@ -144,6 +144,7 @@ class VelvetDspAudioProcessor : BaseAudioProcessor() {
     private val bassShelf = StereoBiquad()
     private val bassWarmth = StereoBiquad()
     private var lastBassDb = Float.NaN
+    private var bassFiltersDirty = false
 
     // Stereo Pre-Delay ring buffer for Reverb (up to 100ms)
     private var preDelayMaxSize = 4800
@@ -322,6 +323,7 @@ class VelvetDspAudioProcessor : BaseAudioProcessor() {
         for (i in 0 until EQ_BAND_COUNT) eqBands[i].reset()
         bassShelf.reset()
         bassWarmth.reset()
+        bassFiltersDirty = false
         preDelayBufL.fill(0f)
         preDelayBufR.fill(0f)
         preDelayWriteIdx = 0
@@ -656,12 +658,17 @@ class VelvetDspAudioProcessor : BaseAudioProcessor() {
             }
         }
 
-        // 2. Bass Boost DSP (Low-Shelf @ 82Hz + Punch Warmth @ 150Hz)
+        // 2. Bass Boost DSP (Low-Shelf @ 92Hz + Punch Warmth @ 130Hz)
         if (curBassGain > 0.002f) {
+            bassFiltersDirty = true
             left = bassShelf.processLeft(left)
             right = bassShelf.processRight(right)
             left = bassWarmth.processLeft(left)
             right = bassWarmth.processRight(right)
+        } else if (bassFiltersDirty) {
+            bassShelf.reset()
+            bassWarmth.reset()
+            bassFiltersDirty = false
         }
 
         // 3. Stereo Freeverb Algorithmic Reverb (Room, Hall, Ambient, Deep Space)
@@ -726,8 +733,8 @@ class VelvetDspAudioProcessor : BaseAudioProcessor() {
             right = right * dry + wetR * wet
         }
 
-        // 4. Musical headroom compensation + Always-On Soft-Knee Peak Limiter
-        val boostHeadroom = 1.0f / (1.0f + curBassGain * 0.22f)
+        // 4. Subtle headroom compensation + Always-On Soft-Knee Peak Limiter
+        val boostHeadroom = 1.0f / (1.0f + curBassGain * 0.07f)
         left *= boostHeadroom
         right *= boostHeadroom
 
@@ -886,11 +893,11 @@ class VelvetDspAudioProcessor : BaseAudioProcessor() {
         }
         hasActiveEq = anyEqActive
 
-        val bassDb = curBassGain * 10.5f
+        val bassDb = curBassGain * 13.5f
         if (abs(bassDb - lastBassDb) > 0.06f || lastBassDb.isNaN()) {
             lastBassDb = bassDb
-            bassShelf.setLowShelf(fs, 82f, 0.707f, bassDb)
-            bassWarmth.setPeaking(fs, 150f, 0.85f, bassDb * 0.30f)
+            bassShelf.setLowShelf(fs, 92f, 0.707f, bassDb)
+            bassWarmth.setPeaking(fs, 130f, 0.85f, bassDb * 0.48f)
         }
     }
 

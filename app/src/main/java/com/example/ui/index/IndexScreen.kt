@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
@@ -92,7 +91,7 @@ fun IndexScreen(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(colors.bg),
+            .background(androidx.compose.ui.graphics.Color.Transparent),
         contentPadding = PaddingValues(
             start = 18.dp,
             end = 18.dp,
@@ -143,50 +142,92 @@ fun IndexScreen(
         // All Songs / Folders selector + Sort row
         item(key = "library_controls") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    LibraryTab.entries.forEach { tab ->
-                        FilterChipPill(
-                            label = tab.label,
-                            selected = activeTab == tab,
-                            onClick = {
-                                activeTab = tab
-                                if (tab == LibraryTab.ALL_SONGS) {
-                                    selectedFolderPath = null
+                Surface(
+                    shape = CircleShape,
+                    color = colors.surfaceMuted,
+                    border = BorderStroke(1.dp, colors.lineStrong)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        LibraryTab.entries.forEach { tab ->
+                            val selected = activeTab == tab
+                            Surface(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .tactilePress(onClick = {
+                                        activeTab = tab
+                                        if (tab == LibraryTab.ALL_SONGS) {
+                                            selectedFolderPath = null
+                                        }
+                                    }),
+                                shape = CircleShape,
+                                color = androidx.compose.ui.graphics.Color.Transparent,
+                                border = if (selected) {
+                                    BorderStroke(
+                                        1.dp,
+                                        androidx.compose.ui.graphics.Brush.verticalGradient(
+                                            listOf(
+                                                androidx.compose.ui.graphics.Color.White.copy(alpha = 0.45f),
+                                                colors.primary.copy(alpha = 0.4f)
+                                            )
+                                        )
+                                    )
+                                } else null,
+                                shadowElevation = if (selected) 4.dp else 0.dp
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .background(
+                                            if (selected) {
+                                                com.example.ui.theme.cyanPillBrush()
+                                            } else {
+                                                androidx.compose.ui.graphics.Brush.verticalGradient(
+                                                    listOf(
+                                                        androidx.compose.ui.graphics.Color.Transparent,
+                                                        androidx.compose.ui.graphics.Color.Transparent
+                                                    )
+                                                )
+                                            }
+                                        )
+                                        .padding(vertical = 10.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = tab.label,
+                                        style = MaterialTheme.typography.labelLarge.copy(
+                                            fontWeight = if (selected) {
+                                                androidx.compose.ui.text.font.FontWeight.Bold
+                                            } else {
+                                                androidx.compose.ui.text.font.FontWeight.SemiBold
+                                            }
+                                        ),
+                                        color = if (selected) colors.onPrimary else colors.inkSecondary
+                                    )
                                 }
                             }
-                        )
+                        }
                     }
                 }
 
-                LazyRow(
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    item(key = "sort_label") {
-                        Text(
-                            text = "Sort",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = colors.inkMuted
+                    LibrarySortOption.entries.forEach { option ->
+                        FilterChipPill(
+                            label = option.label,
+                            selected = sortOption == option,
+                            onClick = { onSortOptionChange(option) },
+                            horizontalPadding = 8.dp,
+                            modifier = Modifier.weight(
+                                if (option == LibrarySortOption.RECENTLY_ADDED) 1.6f else 1f
+                            )
                         )
-                    }
-                    items(LibrarySortOption.entries, key = { it.name }) { option ->
-                        val selected = sortOption == option
-                        Surface(
-                            modifier = Modifier.tactilePress(onClick = { onSortOptionChange(option) }),
-                            shape = CircleShape,
-                            color = if (selected) colors.primarySoft else colors.surface,
-                            border = BorderStroke(
-                                width = 1.dp,
-                                color = if (selected) colors.primary.copy(alpha = 0.7f) else colors.line
-                            )
-                        ) {
-                            Text(
-                                text = option.label,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (selected) colors.primaryBright else colors.inkSecondary,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                            )
-                        }
                     }
                 }
             }
@@ -196,8 +237,7 @@ fun IndexScreen(
             item(key = "library_permission") {
                 EmptyStateCard(
                     icon = Icons.Rounded.LibraryMusic,
-                    title = "Audio Permission Required",
-                    subtitle = "Grant audio access to browse local songs and folders.",
+                    title = "Audio Access",
                     actionLabel = "Allow Access",
                     onAction = onRequestPermission
                 )
@@ -211,12 +251,7 @@ fun IndexScreen(
                     item(key = "all_songs_empty") {
                         EmptyStateCard(
                             icon = Icons.Rounded.LibraryMusic,
-                            title = if (searchQuery.isBlank()) "No Songs Found" else "No Matches",
-                            subtitle = if (searchQuery.isBlank()) {
-                                "Add audio files to your device and Nexora will pick them up automatically."
-                            } else {
-                                "Try a different title, artist, or folder name."
-                            }
+                            title = if (searchQuery.isBlank()) "No Songs" else "No Matches"
                         )
                     }
                 } else {
@@ -243,8 +278,7 @@ fun IndexScreen(
                         item(key = "folders_empty") {
                             EmptyStateCard(
                                 icon = Icons.Rounded.Folder,
-                                title = "No Folders Found",
-                                subtitle = "No audio folders matched your search."
+                                title = "No Folders"
                             )
                         }
                     } else {
@@ -329,15 +363,15 @@ private fun InlineSearchField(
     val colors = SonicColors.current
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         color = colors.surface,
-        border = BorderStroke(1.dp, colors.line)
+        border = BorderStroke(1.dp, colors.lineStrong)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(44.dp)
-                .padding(horizontal = 12.dp),
+                .height(48.dp)
+                .padding(start = 14.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
@@ -353,7 +387,7 @@ private fun InlineSearchField(
             ) {
                 if (query.isEmpty()) {
                     Text(
-                        text = "Search library",
+                        text = "Search",
                         style = MaterialTheme.typography.bodyLarge,
                         color = colors.inkMuted
                     )
@@ -363,20 +397,17 @@ private fun InlineSearchField(
                     onValueChange = onQueryChange,
                     singleLine = true,
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.ink),
-                    cursorBrush = SolidColor(colors.primaryBright),
+                    cursorBrush = SolidColor(if (colors.isDark) colors.accent else colors.primary),
                     modifier = Modifier.fillMaxWidth()
                 )
             }
             if (query.isNotEmpty()) {
-                IconButton(
-                    onClick = { onQueryChange("") },
-                    modifier = Modifier.size(28.dp)
-                ) {
+                IconButton(onClick = { onQueryChange("") }) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = "Clear Search",
                         tint = colors.inkSecondary,
-                        modifier = Modifier.size(17.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }

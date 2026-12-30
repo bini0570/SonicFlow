@@ -256,10 +256,6 @@ class PlaybackController(
         }
     }
 
-    fun playSingleTrack(track: AudioTrack, startPositionMs: Long = 0L) {
-        playTracks(listOf(track), startIndex = 0, startPositionMs = startPositionMs)
-    }
-
     fun togglePlayPause() {
         withController { controller ->
             if (controller.isPlaying) {
@@ -275,6 +271,19 @@ class PlaybackController(
                 }
                 controller.play()
             }
+            syncFromPlayer(errorMessage = null)
+        }
+    }
+
+    fun stopPlayback() {
+        withController { controller ->
+            controller.pause()
+            controller.seekTo(0L)
+            _playbackState.value = _playbackState.value.copy(
+                isPlaying = false,
+                positionMs = 0L
+            )
+            persistContinueListeningNow(force = true)
             syncFromPlayer(errorMessage = null)
         }
     }

@@ -144,9 +144,9 @@ class LocalMusicScanner(private val context: Context) {
                 } else 0L
 
             val isMusic = if (isMusicCol >= 0 && !cursor.isNull(isMusicCol)) cursor.getInt(isMusicCol) != 0 else true
-            val isSystemSound = (isRingtoneCol >= 0 && cursor.getInt(isRingtoneCol) != 0) ||
-                (isAlarmCol >= 0 && cursor.getInt(isAlarmCol) != 0) ||
-                (isNotifCol >= 0 && cursor.getInt(isNotifCol) != 0)
+            val isSystemSound = (isRingtoneCol >= 0 && !cursor.isNull(isRingtoneCol) && cursor.getInt(isRingtoneCol) != 0) ||
+                (isAlarmCol >= 0 && !cursor.isNull(isAlarmCol) && cursor.getInt(isAlarmCol) != 0) ||
+                (isNotifCol >= 0 && !cursor.isNull(isNotifCol) && cursor.getInt(isNotifCol) != 0)
             if (isSystemSound && !isMusic) continue
 
             // Skip tiny notification clips / broken audio stubs

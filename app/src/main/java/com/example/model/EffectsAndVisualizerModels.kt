@@ -106,14 +106,6 @@ data class AudioEffectsState(
             !eqEnabled &&
             !reverbEnabled &&
             !bassBoostEnabled
-
-    fun hasAnyActiveEffect(): Boolean =
-        masterEnabled && (
-            abs(effectiveSpeed - 1.00f) >= 0.015f ||
-                eqEnabled ||
-                reverbEnabled ||
-                bassBoostEnabled
-            )
 }
 
 @Immutable
@@ -121,6 +113,8 @@ data class UserSettings(
     val themeMode: AppThemeMode = AppThemeMode.DARK,
     val notificationOverlayEnabled: Boolean = true
 )
+
+const val INSTRUMENT_BAR_COUNT = 14
 
 class VisualizerFrame(
     val spectrum: FloatArray = FloatArray(48),
@@ -130,7 +124,8 @@ class VisualizerFrame(
     val midEnergy: Float = 0f,
     val highEnergy: Float = 0f,
     val rms: Float = 0f,
-    val timestampMs: Long = 0L
+    val timestampMs: Long = 0L,
+    val instrumentBars: FloatArray = FloatArray(INSTRUMENT_BAR_COUNT)
 ) {
     companion object {
         val EMPTY = VisualizerFrame()

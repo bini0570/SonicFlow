@@ -20,6 +20,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -29,6 +30,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -48,7 +50,6 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -69,14 +70,17 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -85,15 +89,16 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.audio.PlaybackUiState
 import com.example.model.AppThemeMode
-import com.example.ui.deck.DeckScreen
 import com.example.ui.home.HomeScreen
 import com.example.ui.index.IndexScreen
+import com.example.ui.intro.NexoraIntroOverlay
 import com.example.ui.mixer.MixerScreen
 import com.example.ui.overlays.SettingsScreen
+import com.example.ui.studio.StudioScreen
 import com.example.ui.theme.SonicColors
 import com.example.ui.theme.SonicTheme
 
-private enum class NavTab(val label: String, val icon: ImageVector) {
+internal enum class NavTab(val label: String, val icon: ImageVector) {
     HOME("Home", Icons.Rounded.Home),
     LIBRARY("Library", Icons.Rounded.LibraryMusic),
     FX_STUDIO("FX Studio", Icons.Rounded.GraphicEq),
@@ -124,6 +129,7 @@ fun SonicFlowApp(
     val effectsState by viewModel.uiEffectsState.collectAsStateWithLifecycle()
     val visualizerFrame by viewModel.visualizerFrame.collectAsStateWithLifecycle()
     val dspTelemetry by viewModel.dspTelemetry.collectAsStateWithLifecycle()
+    val studioState by viewModel.studioState.collectAsStateWithLifecycle()
 
     val isSystemDark = isSystemInDarkTheme()
     val isDarkTheme = when (settings.themeMode) {
@@ -132,8 +138,11 @@ fun SonicFlowApp(
         AppThemeMode.SYSTEM -> isSystemDark
     }
 
-    LaunchedEffect(isDarkTheme) {
-        onUpdateSystemBars(isDarkTheme)
+    var showIntro by rememberSaveable { mutableStateOf(true) }
+
+    val effectiveDarkBars = if (showIntro) true else isDarkTheme
+    LaunchedEffect(effectiveDarkBars) {
+        onUpdateSystemBars(effectiveDarkBars)
     }
 
     val audioPermission = remember {
@@ -169,6 +178,28 @@ fun SonicFlowApp(
         hasNotificationPermission = granted
     }
 
+    val studioImportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            viewModel.studioImportAudio(uri)
+        }
+    }
+
+    val studioExportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("audio/mp4")
+    ) { uri ->
+        if (uri != null) {
+            viewModel.studioSaveConvertedAudio(uri)
+        }
+    }
+
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -189,19 +220,20 @@ fun SonicFlowApp(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(showIntro) {
         val audioGranted = ContextCompat.checkSelfPermission(
             context,
             audioPermission
         ) == PackageManager.PERMISSION_GRANTED
         viewModel.onPermissionResult(audioGranted)
-        if (!audioGranted) {
-            storageLauncher.launch(audioPermission)
+        if (!showIntro && !audioGranted) {
+            runCatching { storageLauncher.launch(audioPermission) }
         }
     }
 
     var selectedTab by rememberSaveable { mutableStateOf(NavTab.HOME) }
-    var isNowPlayingOpen by rememberSaveable { mutableStateOf(false) }
+    var isStudioOpen by rememberSaveable { mutableStateOf(false) }
+    var bannerWordmarkCenter by remember { mutableStateOf<Offset?>(null) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(playbackState.lastErrorMessage) {
@@ -211,26 +243,30 @@ fun SonicFlowApp(
             viewModel.clearPlaybackError()
         }
     }
+    LaunchedEffect(studioState.statusMessage, studioState.errorMessage) {
+        val msg = studioState.errorMessage ?: studioState.statusMessage
+        if (!msg.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(msg)
+            viewModel.studioClearMessages()
+        }
+    }
 
     SonicTheme(isDark = isDarkTheme) {
         val colors = SonicColors.current
-        val showMiniPlayer = playbackState.currentTrack != null && !isNowPlayingOpen
-        val bottomOverlayInset = if (showMiniPlayer) 144.dp else 76.dp
+        val showMiniPlayer = playbackState.currentTrack != null &&
+            selectedTab != NavTab.FX_STUDIO &&
+            !isStudioOpen
+        val bottomOverlayInset = if (showMiniPlayer) 166.dp else 94.dp
 
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(colors.bg)
         ) {
+            NexoraAmbientBackground()
             Scaffold(
-                containerColor = colors.bg,
-                contentWindowInsets = WindowInsets(0, 0, 0, 0),
-                snackbarHost = {
-                    SnackbarHost(
-                        hostState = snackbarHostState,
-                        modifier = Modifier.padding(bottom = bottomOverlayInset)
-                    )
-                }
+                containerColor = androidx.compose.ui.graphics.Color.Transparent,
+                contentWindowInsets = WindowInsets(0, 0, 0, 0)
             ) { innerPadding ->
                 Box(
                     modifier = Modifier
@@ -258,12 +294,16 @@ fun SonicFlowApp(
                                 recentlyAdded = recentlyAdded,
                                 mostPlayed = mostPlayed,
                                 bottomContentPadding = bottomOverlayInset,
-                                onRequestPermission = { storageLauncher.launch(audioPermission) },
+                                onRequestPermission = { runCatching { storageLauncher.launch(audioPermission) } },
                                 onResumeContinueListening = { viewModel.resumeContinueListening() },
                                 onTogglePlayPause = { viewModel.togglePlayPause() },
-                                onOpenNowPlaying = { isNowPlayingOpen = true },
+                                onOpenNowPlaying = { selectedTab = NavTab.FX_STUDIO },
                                 onSelectEqPreset = { viewModel.applyEqPreset(it) },
-                                onPlayTrack = { track, queue -> viewModel.playTrack(track, queue) }
+                                onPlayTrack = { track, queue -> viewModel.playTrack(track, queue) },
+                                hideBannerWordmark = showIntro,
+                                onBannerWordmarkCenter = { center ->
+                                    if (showIntro) bannerWordmarkCenter = center
+                                }
                             )
 
                             NavTab.LIBRARY -> IndexScreen(
@@ -275,7 +315,7 @@ fun SonicFlowApp(
                                 sortOption = sortOption,
                                 playbackState = playbackState,
                                 bottomContentPadding = bottomOverlayInset,
-                                onRequestPermission = { storageLauncher.launch(audioPermission) },
+                                onRequestPermission = { runCatching { storageLauncher.launch(audioPermission) } },
                                 onSearchQueryChange = { viewModel.setSearchQuery(it) },
                                 onSortOptionChange = { viewModel.setSortOption(it) },
                                 onPlayTrack = { track, queue -> viewModel.playTrack(track, queue) }
@@ -289,11 +329,16 @@ fun SonicFlowApp(
                                 bottomContentPadding = bottomOverlayInset,
                                 onSetVisualizerActive = { viewModel.setVisualizerConsumerActive(it) },
                                 onTogglePlayPause = { viewModel.togglePlayPause() },
+                                onPrevious = { viewModel.previous() },
+                                onNext = { viewModel.next() },
+                                onStop = { viewModel.stopPlayback() },
+                                onSeekTo = { viewModel.seekTo(it) },
+                                onToggleShuffle = { viewModel.toggleShuffle() },
+                                onCycleRepeat = { viewModel.cycleRepeatMode() },
                                 onMasterEnabledChange = { viewModel.setMasterEnabled(it) },
                                 onEqEnabledChange = { viewModel.setEqEnabled(it) },
                                 onSelectEqPreset = { viewModel.applyEqPreset(it) },
                                 onEqBandChange = { idx, db -> viewModel.setEqBand(idx, db) },
-                                onEqPreampChange = { viewModel.setEqPreamp(it) },
                                 onBassEnabledChange = { viewModel.setBassEnabled(it) },
                                 onBassIntensityChange = { viewModel.setBassIntensity(it) },
                                 onReverbEnabledChange = { viewModel.setReverbEnabled(it) },
@@ -313,16 +358,75 @@ fun SonicFlowApp(
                                     if (enabled && !hasNotificationPermission &&
                                         Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
                                     ) {
-                                        notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                        runCatching {
+                                            notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                        }
                                     }
                                 },
                                 onRequestNotificationPermission = {
                                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                        notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                        runCatching {
+                                            notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                        }
                                     }
-                                }
+                                },
+                                onOpenStudio = { isStudioOpen = true }
                             )
                         }
+                    }
+
+                    // Studio Editor (keeps persistent bottom navigation bar visible)
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = isStudioOpen,
+                        enter = slideInVertically(
+                            initialOffsetY = { it / 6 },
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = Spring.StiffnessMediumLow
+                            )
+                        ) + fadeIn(tween(200)),
+                        exit = slideOutVertically(
+                            targetOffsetY = { it / 6 },
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = Spring.StiffnessMedium
+                            )
+                        ) + fadeOut(tween(160))
+                    ) {
+                        BackHandler(enabled = isStudioOpen) {
+                            viewModel.studioPause()
+                            isStudioOpen = false
+                        }
+                        StudioScreen(
+                            state = studioState,
+                            bottomContentPadding = bottomOverlayInset,
+                            onBack = {
+                                viewModel.studioPause()
+                                isStudioOpen = false
+                            },
+                            onImportAudio = {
+                                runCatching { studioImportLauncher.launch(arrayOf("audio/*")) }
+                            },
+                            onPlay = { viewModel.studioPlay() },
+                            onPause = { viewModel.studioPause() },
+                            onStop = { viewModel.studioStop() },
+                            onSeekTo = { viewModel.studioSeekTo(it) },
+                            onSpeedChange = { viewModel.studioSetSpeed(it) },
+                            onReverbChange = { viewModel.studioSetReverb(it) },
+                            onBassBoostChange = { viewModel.studioSetBassBoost(it) },
+                            onDeepBassChange = { viewModel.studioSetDeepBass(it) },
+                            onEchoChange = { viewModel.studioSetEcho(it) },
+                            onResetEffects = { viewModel.studioResetEffects() },
+                            onConvertAudio = { viewModel.studioConvertAudio() },
+                            onCancelExport = { viewModel.studioCancelExport() },
+                            onDownloadAudio = {
+                                val baseName = studioState.songName
+                                    .substringBeforeLast('.')
+                                    .replace(Regex("[^a-zA-Z0-9._ -]"), "_")
+                                    .ifBlank { "nexora_audio" }
+                                runCatching { studioExportLauncher.launch("${baseName}_studio.m4a") }
+                            }
+                        )
                     }
                 }
             }
@@ -345,7 +449,7 @@ fun SonicFlowApp(
                 ) {
                     MiniPlayerBar(
                         playbackState = playbackState,
-                        onOpenNowPlaying = { isNowPlayingOpen = true },
+                        onOpenNowPlaying = { selectedTab = NavTab.FX_STUDIO },
                         onPrevious = { viewModel.previous() },
                         onTogglePlayPause = { viewModel.togglePlayPause() },
                         onNext = { viewModel.next() },
@@ -357,48 +461,29 @@ fun SonicFlowApp(
 
                 NexoraBottomNavBar(
                     selectedTab = selectedTab,
-                    onSelectTab = { selectedTab = it }
+                    onSelectTab = { tab ->
+                        if (isStudioOpen) {
+                            viewModel.studioPause()
+                            isStudioOpen = false
+                        }
+                        selectedTab = tab
+                    }
                 )
             }
 
-            // Fullscreen Now Playing Modal Sheet (opened from Mini Player)
-            androidx.compose.animation.AnimatedVisibility(
-                visible = isNowPlayingOpen,
-                enter = slideInVertically(
-                    initialOffsetY = { it },
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = Spring.StiffnessMediumLow
-                    )
-                ) + fadeIn(tween(220)),
-                exit = slideOutVertically(
-                    targetOffsetY = { it },
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = Spring.StiffnessMedium
-                    )
-                ) + fadeOut(tween(180))
-            ) {
-                BackHandler(enabled = isNowPlayingOpen) {
-                    isNowPlayingOpen = false
-                }
-                DeckScreen(
-                    playbackState = playbackState,
-                    effectsState = effectsState,
-                    visualizerFrame = visualizerFrame,
-                    onSetVisualizerActive = { viewModel.setVisualizerConsumerActive(it) },
-                    onCollapse = { isNowPlayingOpen = false },
-                    onOpenFxStudio = {
-                        isNowPlayingOpen = false
-                        selectedTab = NavTab.FX_STUDIO
-                    },
-                    onTogglePlayPause = { viewModel.togglePlayPause() },
-                    onPrevious = { viewModel.previous() },
-                    onNext = { viewModel.next() },
-                    onSeekTo = { viewModel.seekTo(it) },
-                    onToggleShuffle = { viewModel.toggleShuffle() },
-                    onCycleRepeat = { viewModel.cycleRepeatMode() },
-                    onSlowedSpeedChange = { viewModel.setSlowedSpeed(it) }
+            // Render snackbars above bottom navigation so Studio and Now Playing messages stay visible
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = bottomOverlayInset)
+            )
+
+            if (showIntro) {
+                NexoraIntroOverlay(
+                    onFinished = { showIntro = false },
+                    targetWordmarkCenter = bannerWordmarkCenter
                 )
             }
         }
@@ -440,47 +525,52 @@ private fun MiniPlayerBar(
                 )
             }
             .tactilePress(pressedScale = 0.985f, onClick = onOpenNowPlaying),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(20.dp),
         color = colors.glass,
         border = BorderStroke(1.dp, colors.lineStrong),
-        shadowElevation = 4.dp
+        shadowElevation = 6.dp
     ) {
         Column {
             LinearProgressIndicator(
                 progress = { progress },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(2.dp),
-                color = colors.primaryBright,
+                    .height(2.5.dp),
+                color = colors.accent,
                 trackColor = colors.surfaceMuted
             )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                    .padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 ArtworkBox(
                     artworkUri = track.artworkUri,
                     size = 42.dp,
-                    cornerRadius = 9.dp,
+                    cornerRadius = 11.dp,
                     isPlaying = playbackState.isPlaying,
                     contentDescription = track.title
                 )
                 Spacer(modifier = Modifier.width(10.dp))
-                Text(
-                    text = track.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = colors.ink,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = track.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = colors.ink,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = track.artist,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.inkSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
 
-                IconButton(
-                    onClick = onPrevious,
-                    modifier = Modifier.size(34.dp)
-                ) {
+                IconButton(onClick = onPrevious) {
                     Icon(
                         imageVector = Icons.Rounded.SkipPrevious,
                         contentDescription = "Previous",
@@ -489,31 +579,40 @@ private fun MiniPlayerBar(
                     )
                 }
 
-                Surface(
+                Box(
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(48.dp)
                         .tactilePress(pressedScale = 0.90f, onClick = onTogglePlayPause),
-                    shape = CircleShape,
-                    color = colors.primary
+                    contentAlignment = Alignment.Center
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = if (playbackState.isPlaying) {
-                                Icons.Rounded.Pause
-                            } else {
-                                Icons.Rounded.PlayArrow
-                            },
-                            contentDescription = if (playbackState.isPlaying) "Pause" else "Play",
-                            tint = colors.onPrimary,
-                            modifier = Modifier.size(20.dp)
+                    Surface(
+                        modifier = Modifier.size(38.dp),
+                        shape = CircleShape,
+                        color = androidx.compose.ui.graphics.Color.Transparent,
+                        border = BorderStroke(
+                            1.dp,
+                            androidx.compose.ui.graphics.Color.White.copy(alpha = 0.55f)
                         )
+                    ) {
+                        Box(
+                            modifier = Modifier.background(com.example.ui.theme.cyanPillBrush()),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (playbackState.isPlaying) {
+                                    Icons.Rounded.Pause
+                                } else {
+                                    Icons.Rounded.PlayArrow
+                                },
+                                contentDescription = if (playbackState.isPlaying) "Pause" else "Play",
+                                tint = androidx.compose.ui.graphics.Color.White,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
                     }
                 }
 
-                IconButton(
-                    onClick = onNext,
-                    modifier = Modifier.size(34.dp)
-                ) {
+                IconButton(onClick = onNext) {
                     Icon(
                         imageVector = Icons.Rounded.SkipNext,
                         contentDescription = "Next",
@@ -527,70 +626,189 @@ private fun MiniPlayerBar(
 }
 
 @Composable
-private fun NexoraBottomNavBar(
+internal fun NexoraBottomNavBar(
     selectedTab: NavTab,
     onSelectTab: (NavTab) -> Unit
 ) {
     val colors = SonicColors.current
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        color = colors.glass,
-        tonalElevation = 0.dp
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val tabCount = NavTab.entries.size
+    val selectedIndex = selectedTab.ordinal
+    val dockFill = androidx.compose.ui.graphics.Brush.verticalGradient(
+        colors = if (colors.isDark) {
+            listOf(
+                androidx.compose.ui.graphics.Color(0xDB242F42),
+                androidx.compose.ui.graphics.Color(0xE8131A26)
+            )
+        } else {
+            listOf(
+                colors.glass.copy(alpha = 0.96f),
+                colors.surface.copy(alpha = 0.98f)
+            )
+        }
+    )
+    val dockBorder = androidx.compose.ui.graphics.Brush.horizontalGradient(
+        colors = if (colors.isDark) {
+            listOf(
+                colors.neonCyan.copy(alpha = 0.45f),
+                androidx.compose.ui.graphics.Color.White.copy(alpha = 0.24f),
+                colors.neonCyan.copy(alpha = 0.22f),
+                colors.neonCyan.copy(alpha = 0.45f)
+            )
+        } else {
+            listOf(
+                colors.lineStrong,
+                colors.primary.copy(alpha = 0.35f),
+                colors.lineStrong
+            )
+        }
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 14.dp, vertical = 10.dp)
     ) {
-        Column(modifier = Modifier.navigationBarsPadding()) {
-            HorizontalDivider(color = colors.line)
-            Row(
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(30.dp),
+            color = androidx.compose.ui.graphics.Color.Transparent,
+            border = BorderStroke(1.dp, dockBorder),
+            shadowElevation = 14.dp
+        ) {
+            androidx.compose.foundation.layout.BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(62.dp)
-                    .padding(horizontal = 8.dp),
-                horizontalArrangement = Arrangement.SpaceAround,
-                verticalAlignment = Alignment.CenterVertically
+                    .height(68.dp)
+                    .background(dockFill)
+                    .padding(horizontal = 6.dp, vertical = 6.dp)
             ) {
-                NavTab.entries.forEach { tab ->
-                    val selected = selectedTab == tab
-                    val tint by animateColorAsState(
-                        targetValue = if (selected) colors.primaryBright else colors.inkMuted,
-                        animationSpec = tween(200),
-                        label = "navTint"
-                    )
-                    val iconScale by animateFloatAsState(
-                        targetValue = if (selected) 1.07f else 1.0f,
-                        animationSpec = spring(
-                            dampingRatio = Spring.DampingRatioMediumBouncy,
-                            stiffness = Spring.StiffnessMedium
-                        ),
-                        label = "navScale"
-                    )
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { onSelectTab(tab) }
-                            .padding(vertical = 8.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            imageVector = tab.icon,
-                            contentDescription = tab.label,
-                            tint = tint,
-                            modifier = Modifier
-                                .size(22.dp)
-                                .graphicsLayer {
-                                    scaleX = iconScale
-                                    scaleY = iconScale
+                val slotWidth = maxWidth / tabCount
+                val indicatorOffset by androidx.compose.animation.core.animateDpAsState(
+                    targetValue = slotWidth * selectedIndex,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    ),
+                    label = "dockIndicatorOffset"
+                )
+                val activePillBrush = androidx.compose.ui.graphics.Brush.verticalGradient(
+                    colors = if (colors.isDark) {
+                        listOf(
+                            androidx.compose.ui.graphics.Color(0x9E445066),
+                            androidx.compose.ui.graphics.Color(0x782C3546)
+                        )
+                    } else {
+                        listOf(
+                            colors.primary.copy(alpha = 0.16f),
+                            colors.primary.copy(alpha = 0.08f)
+                        )
+                    }
+                )
+
+                // Sliding frosted glass active capsule highlight
+                Box(
+                    modifier = Modifier
+                        .graphicsLayer {
+                            val maxPx = (slotWidth * (tabCount - 1)).toPx().coerceAtLeast(0f)
+                            translationX = indicatorOffset.toPx().coerceIn(0f, maxPx)
+                        }
+                        .width(slotWidth)
+                        .fillMaxHeight()
+                        .padding(horizontal = 2.dp)
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(activePillBrush)
+                        .border(
+                            width = 0.9.dp,
+                            brush = androidx.compose.ui.graphics.Brush.verticalGradient(
+                                colors = if (colors.isDark) {
+                                    listOf(
+                                        androidx.compose.ui.graphics.Color.White.copy(alpha = 0.42f),
+                                        colors.neonCyan.copy(alpha = 0.22f),
+                                        androidx.compose.ui.graphics.Color.White.copy(alpha = 0.12f)
+                                    )
+                                } else {
+                                    listOf(
+                                        colors.primary.copy(alpha = 0.45f),
+                                        androidx.compose.ui.graphics.Color.Transparent
+                                    )
                                 }
-                        )
-                        Spacer(modifier = Modifier.height(3.dp))
-                        Text(
-                            text = tab.label,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                             ),
-                            color = tint,
-                            maxLines = 1
+                            shape = RoundedCornerShape(24.dp)
                         )
+                )
+
+                // Foreground interactive tab buttons
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    NavTab.entries.forEach { tab ->
+                        val selected = selectedTab == tab
+                        val activeIconColor = if (colors.isDark) colors.neonCyan else colors.primary
+                        val activeLabelColor = if (colors.isDark) androidx.compose.ui.graphics.Color(0xFFF3F4F6) else colors.ink
+                        val iconTint by animateColorAsState(
+                            targetValue = if (selected) activeIconColor else colors.inkMuted,
+                            animationSpec = tween(220),
+                            label = "navIconTint"
+                        )
+                        val labelTint by animateColorAsState(
+                            targetValue = if (selected) activeLabelColor else colors.inkMuted,
+                            animationSpec = tween(220),
+                            label = "navLabelTint"
+                        )
+                        val iconScale by animateFloatAsState(
+                            targetValue = if (selected) 1.10f else 0.96f,
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioMediumBouncy,
+                                stiffness = Spring.StiffnessMedium
+                            ),
+                            label = "navScale"
+                        )
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(24.dp))
+                                .testTag("nav_tab_${tab.name.lowercase()}")
+                                .clickable(
+                                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                                    indication = null
+                                ) {
+                                    if (!selected) {
+                                        haptics.performHapticFeedback(
+                                            androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove
+                                        )
+                                    }
+                                    onSelectTab(tab)
+                                }
+                                .padding(top = 2.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = tab.icon,
+                                contentDescription = tab.label,
+                                tint = iconTint,
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .graphicsLayer {
+                                        scaleX = iconScale
+                                        scaleY = iconScale
+                                    }
+                            )
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Text(
+                                text = tab.label,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    letterSpacing = 0.34.sp
+                                ),
+                                color = labelTint,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
             }

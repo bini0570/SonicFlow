@@ -193,7 +193,8 @@ class PlaybackService : MediaSessionService() {
                 session: MediaSession,
                 action: String,
                 extras: Bundle
-            ): Boolean = defaultProvider.handleCustomCommand(session, action, extras)
+            ): Boolean = runCatching { defaultProvider.handleCustomCommand(session, action, extras) }
+                .getOrDefault(false)
         })
 
         serviceScope.launch {

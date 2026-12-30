@@ -150,6 +150,29 @@ class VelvetDspAudioProcessorTest {
         val bassRms = drainRms(bassOut, skipStartSamples = 2000)
 
         assertTrue("Bass Boost should elevate 75Hz RMS ($bassRms > $baseRms)", bassRms > baseRms * 1.45)
+
+        // Verify upper-bass punch (125Hz, key for phone speakers and earbuds)
+        val punchBase = VelvetDspAudioProcessor()
+        configureProcessor(punchBase)
+        punchBase.updateEffectsState(AudioEffectsState(masterEnabled = true, bassBoostEnabled = false))
+        val punchBaseRms = drainRms(
+            drainToShortSamples(punchBase, generateSinePcm16(125f, frames = 8000, amplitude = 0.22f)),
+            skipStartSamples = 2000
+        )
+
+        val punchBoost = VelvetDspAudioProcessor()
+        configureProcessor(punchBoost)
+        punchBoost.updateEffectsState(
+            AudioEffectsState(masterEnabled = true, bassBoostEnabled = true, bassIntensity = 0.85f)
+        )
+        val punchBoostRms = drainRms(
+            drainToShortSamples(punchBoost, generateSinePcm16(125f, frames = 8000, amplitude = 0.22f)),
+            skipStartSamples = 2000
+        )
+        assertTrue(
+            "Bass Boost should elevate 125Hz punch RMS ($punchBoostRms > $punchBaseRms)",
+            punchBoostRms > punchBaseRms * 1.85
+        )
     }
 
     @Test

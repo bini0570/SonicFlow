@@ -1,5 +1,6 @@
 package com.example.audio
 
+import com.example.model.INSTRUMENT_BAR_COUNT
 import com.example.model.VisualizerFrame
 import kotlin.math.PI
 import kotlin.math.cos
@@ -37,6 +38,12 @@ class AudioVisualizerAnalyzer(
     private var smoothedMid = 0f
     private var smoothedHigh = 0f
     private var smoothedRms = 0f
+
+    // 14 dedicated instrument sticks: [0..1]=Kick, [2..3]=Snare, [4]=Open Hats, [5..7]=Vocals, [8]=Bass Guitar (smooth), [9..13]=Other
+    private val smoothedInstruments = FloatArray(INSTRUMENT_BAR_COUNT)
+    private val prevKickSub = floatArrayOf(0f, 0f)
+    private var prevSnareRaw = 0f
+    private var prevHatRaw = 0f
 
     // Precomputed bit-reversal & trig tables for 512-pt FFT
     private val bitReverse = IntArray(fftSize)
@@ -125,6 +132,18 @@ class AudioVisualizerAnalyzer(
             smoothedMid *= 0.85f
             smoothedHigh *= 0.85f
             smoothedRms *= 0.85f
+            for (i in 0 until INSTRUMENT_BAR_COUNT) {
+                smoothedInstruments[i] *= if (i == 8) 0.90f else 0.82f
+                if (smoothedInstruments[i] > 0.004f) {
+                    anyNonZero = true
+                } else {
+                    smoothedInstruments[i] = 0f
+                }
+            }
+            prevKickSub[0] = 0f
+            prevKickSub[1] = 0f
+            prevSnareRaw = 0f
+            prevHatRaw = 0f
             if (!anyNonZero && smoothedRms < 0.004f) {
                 return VisualizerFrame.EMPTY
             }
@@ -136,7 +155,8 @@ class AudioVisualizerAnalyzer(
                 midEnergy = smoothedMid,
                 highEnergy = smoothedHigh,
                 rms = smoothedRms,
-                timestampMs = System.currentTimeMillis()
+                timestampMs = System.currentTimeMillis(),
+                instrumentBars = smoothedInstruments.copyOf()
             )
         }
 
@@ -268,6 +288,8 @@ class AudioVisualizerAnalyzer(
             smoothedRms * 0.78f + clampedRms * 0.22f
         }
 
+        updateInstrumentBars()
+
         return VisualizerFrame(
             spectrum = smoothedSpectrum.copyOf(),
             peakHold = peakHold.copyOf(),
@@ -276,8 +298,72 @@ class AudioVisualizerAnalyzer(
             midEnergy = smoothedMid,
             highEnergy = smoothedHigh,
             rms = smoothedRms,
-            timestampMs = System.currentTimeMillis()
+            timestampMs = System.currentTimeMillis(),
+            instrumentBars = smoothedInstruments.copyOf()
         )
+    }
+
+    private fun bandAvg(startIdx: Int, endIdx: Int): Float {
+        var sum = 0f
+        val safeStart = startIdx.coerceIn(0, bandCount - 1)
+        val safeEnd = endIdx.coerceIn(safeStart, bandCount - 1)
+        for (i in safeStart..safeEnd) {
+            sum += smoothedSpectrum[i]
+        }
+        return sum / (safeEnd - safeStart + 1)
+    }
+
+    private fun updateInstrumentBars() {
+        // [0..1] Bass Kick (sharp transient punch from sub + kick chest bands)
+        val kickSubRaw = bandAvg(0, 5)
+        val kickPunchRaw = bandAvg(4, 9)
+        val kickSubHit = (kickSubRaw - prevKickSub[0]).coerceAtLeast(0f) * 2.1f
+        val kickPunchHit = (kickPunchRaw - prevKickSub[1]).coerceAtLeast(0f) * 2.1f
+        prevKickSub[0] = prevKickSub[0] * 0.62f + kickSubRaw * 0.38f
+        prevKickSub[1] = prevKickSub[1] * 0.62f + kickPunchRaw * 0.38f
+        val kick0Target = (kickSubRaw * 0.85f + kickSubHit).coerceIn(0f, 1f)
+        val kick1Target = (kickPunchRaw * 0.85f + kickPunchHit).coerceIn(0f, 1f)
+        smoothedInstruments[0] = smoothStick(smoothedInstruments[0], kick0Target, attack = 0.86f, release = 0.30f)
+        smoothedInstruments[1] = smoothStick(smoothedInstruments[1], kick1Target, attack = 0.86f, release = 0.32f)
+
+        // [2..3] Snare (body + bright wire crack transients)
+        val snareBody = bandAvg(15, 20)
+        val snareCrack = bandAvg(33, 40)
+        val snareRaw = snareBody * 0.55f + snareCrack * 0.60f
+        val snareHit = (snareRaw - prevSnareRaw).coerceAtLeast(0f) * 2.4f
+        prevSnareRaw = prevSnareRaw * 0.65f + snareRaw * 0.35f
+        val snare0Target = (snareBody * 0.72f + snareHit * 0.90f).coerceIn(0f, 1f)
+        val snare1Target = (snareCrack * 0.75f + snareHit * 1.10f).coerceIn(0f, 1f)
+        smoothedInstruments[2] = smoothStick(smoothedInstruments[2], snare0Target, attack = 0.88f, release = 0.34f)
+        smoothedInstruments[3] = smoothStick(smoothedInstruments[3], snare1Target, attack = 0.88f, release = 0.38f)
+
+        // [4] Open Hats & Hits (crisp high-frequency shimmer + snap)
+        val hatRaw = bandAvg(42, 47)
+        val hatHit = (hatRaw - prevHatRaw).coerceAtLeast(0f) * 2.2f
+        prevHatRaw = prevHatRaw * 0.60f + hatRaw * 0.40f
+        val hatTarget = (hatRaw * 0.88f + hatHit).coerceIn(0f, 1f)
+        smoothedInstruments[4] = smoothStick(smoothedInstruments[4], hatTarget, attack = 0.90f, release = 0.40f)
+
+        // [5..7] Vocals (lower chest, core lead, presence)
+        smoothedInstruments[5] = smoothStick(smoothedInstruments[5], bandAvg(21, 26), attack = 0.62f, release = 0.22f)
+        smoothedInstruments[6] = smoothStick(smoothedInstruments[6], bandAvg(27, 33), attack = 0.64f, release = 0.22f)
+        smoothedInstruments[7] = smoothStick(smoothedInstruments[7], bandAvg(33, 38), attack = 0.62f, release = 0.24f)
+
+        // [8] Bass Guitar (extra-smooth velvet low-mid glide)
+        val bassGuitarTarget = (bandAvg(9, 17) * 1.05f).coerceIn(0f, 1f)
+        smoothedInstruments[8] = smoothStick(smoothedInstruments[8], bassGuitarTarget, attack = 0.24f, release = 0.10f)
+
+        // [9..13] Other Instruments & Backing Voices
+        smoothedInstruments[9] = smoothStick(smoothedInstruments[9], bandAvg(19, 24), attack = 0.56f, release = 0.20f)
+        smoothedInstruments[10] = smoothStick(smoothedInstruments[10], bandAvg(25, 31), attack = 0.56f, release = 0.20f)
+        smoothedInstruments[11] = smoothStick(smoothedInstruments[11], bandAvg(31, 37), attack = 0.58f, release = 0.22f)
+        smoothedInstruments[12] = smoothStick(smoothedInstruments[12], bandAvg(37, 43), attack = 0.58f, release = 0.24f)
+        smoothedInstruments[13] = smoothStick(smoothedInstruments[13], bandAvg(43, 47), attack = 0.60f, release = 0.26f)
+    }
+
+    private fun smoothStick(prev: Float, target: Float, attack: Float, release: Float): Float {
+        val alpha = if (target > prev) attack else release
+        return (prev + (target - prev) * alpha).coerceIn(0f, 1f)
     }
 
     companion object {

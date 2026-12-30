@@ -9,6 +9,8 @@ import androidx.activity.enableEdgeToEdge
 import com.example.ui.SonicFlowApp
 
 class MainActivity : ComponentActivity() {
+    private var lastAppliedDarkBars: Boolean = true
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
@@ -18,6 +20,8 @@ class MainActivity : ComponentActivity() {
         setContent {
             SonicFlowApp(
                 onUpdateSystemBars = { isDark ->
+                    if (isDark == lastAppliedDarkBars) return@SonicFlowApp
+                    lastAppliedDarkBars = isDark
                     enableEdgeToEdge(
                         statusBarStyle = if (isDark) {
                             SystemBarStyle.dark(AndroidColor.TRANSPARENT)
